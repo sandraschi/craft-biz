@@ -1,4 +1,4 @@
-//! The one MCP `2024-11-05` stdio loop shared by every back-office craft app.
+//! The one MCP `2026-07-28` stdio loop shared by every back-office craft app.
 //!
 //! Invariants (RUST_ARTCRAFT_STANDARD gate 4):
 //! - stdout carries only line-delimited JSON-RPC; diagnostics go to stderr.
@@ -10,7 +10,7 @@
 use serde_json::{json, Value};
 use std::io::{BufRead, Write};
 
-pub const PROTOCOL_VERSION: &str = "2024-11-05";
+pub const PROTOCOL_VERSION: &str = "2026-07-28";
 /// Longest request line accepted. Hostile-input fence.
 pub const MAX_LINE_BYTES: usize = 4 * 1024 * 1024;
 

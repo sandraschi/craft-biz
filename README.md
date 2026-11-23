@@ -20,7 +20,7 @@ Plan and rationale: `mcp-central-docs/projects/craft-fleet-expansion/BACKOFFICE_
 | `deadline` | Kuendigungsfrist math: last notice date, earliest termination by month/quarter/year end, auto-renewing terms |
 | `ekr` | EKR seed chart (editable starting point), tax keys U20/U10/U13/V20/V10/V13/IGE20 with U30 Kennzahlen |
 | `bus` | File outbox/inbox/ack event bus between apps, atomic writes, path-traversal fence, junk quarantine |
-| `mcp` | The single MCP 2024-11-05 stdio loop (`ToolHost` trait), pure `handle_line` for tests |
+| `mcp` | The single MCP 2026-07-28 stdio loop (`ToolHost` trait), pure `handle_line` for tests |
 | `i18n` | `Locale` En/De, date and money formatting |
 
 `craft-biz-ui` (egui 0.37, wgpu):

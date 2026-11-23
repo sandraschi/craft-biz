@@ -1,7 +1,7 @@
 //! craft-biz: shared kernel for the fleet back-office craft apps.
 //!
 //! Every module here is pure logic with no UI, CLI or transport framing except
-//! `mcp`, which is the one shared MCP 2024-11-05 stdio loop so all apps speak
+//! `mcp`, which is the one shared MCP 2026-07-28 stdio loop so all apps speak
 //! the protocol identically. Secrets live in `craft-secrets` (splatcraft repo),
 //! not here.
 #![deny(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
