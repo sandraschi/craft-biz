@@ -398,6 +398,7 @@ pub struct Shell<A: SuiteApp> {
     settings: UiSettings,
     settings_path: Option<PathBuf>,
     installed: bool,
+    embedded: bool,
     toasts: Toasts,
     palette: Palette,
     dock: SignalsDock,
@@ -428,6 +429,7 @@ impl<A: SuiteApp> Shell<A> {
             settings,
             settings_path,
             installed: false,
+            embedded: false,
             toasts: Toasts::default(),
             palette: Palette::default(),
             dock: SignalsDock::default(),
@@ -449,6 +451,22 @@ impl<A: SuiteApp> Shell<A> {
             s.last_error = Some(e);
         }
         s
+    }
+
+    /// Mark this shell as embedded inside a host app (e.g. SMBCraft): skip
+    /// overriding the host's fonts/theme/zoom/menu bar and global shortcuts.
+    pub fn embedded(mut self) -> Self {
+        self.embedded = true;
+        self.installed = true;
+        self
+    }
+
+    pub fn set_view(&mut self, view: usize) {
+        self.view = view;
+    }
+
+    pub fn set_lang_de(&mut self, de: bool) {
+        self.settings.lang = if de { "de" } else { "en" }.into();
     }
 
     /// Apply command-line overrides.
@@ -1084,11 +1102,11 @@ impl<A: SuiteApp> Shell<A> {
     /// Draw one frame into `ui` (the eframe impl and headless tests call this).
     pub fn show(&mut self, ui: &mut Ui) {
         let ctx = ui.ctx().clone();
-        if !self.installed {
+        if !self.installed && !self.embedded {
             shell::install(&ctx, &self.settings);
             self.installed = true;
         }
-        if shell::handle_zoom(&ctx, &mut self.settings).is_some() {
+        if !self.embedded && shell::handle_zoom(&ctx, &mut self.settings).is_some() {
             self.save_settings();
         }
         // Esc closes a Help dialog before anything else can take the key.
@@ -1096,7 +1114,9 @@ impl<A: SuiteApp> Shell<A> {
             self.help.open = None;
         }
         self.app.set_lang(self.settings.lang != "en");
-        self.palette.handle_shortcut(&ctx);
+        if !self.embedded {
+            self.palette.handle_shortcut(&ctx);
+        }
         if ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::F5)) {
             match self.app.reload() {
                 Ok(()) => self.toasts.ok("reloaded"),
@@ -1153,26 +1173,33 @@ impl<A: SuiteApp> Shell<A> {
         }
         let t = theme::current(&ctx);
 
-        let menus = self.build_menus(&f, &nav, focused.is_some());
-        let mut picks = std::mem::take(&mut self.pending);
-        if !self.help.is_open() {
-            if let Some(p) = menu::consume_shortcuts(&ctx, &menus) {
-                picks.push(p);
-            }
-        }
-        egui::Panel::top("suite_menu")
-            .frame(
-                egui::Frame::new()
-                    .fill(t.surface)
-                    .inner_margin(egui::Margin::symmetric(8, 2)),
-            )
-            .show(ui, |ui| {
-                if let Some(p) = menu::bar(ui, &menus) {
+        if !self.embedded {
+            let menus = self.build_menus(&f, &nav, focused.is_some());
+            let mut picks = std::mem::take(&mut self.pending);
+            if !self.help.is_open() {
+                if let Some(p) = menu::consume_shortcuts(&ctx, &menus) {
                     picks.push(p);
                 }
-            });
-        for p in picks {
-            self.handle_pick(&ctx, p, &mut f);
+            }
+            egui::Panel::top("suite_menu")
+                .frame(
+                    egui::Frame::new()
+                        .fill(t.surface)
+                        .inner_margin(egui::Margin::symmetric(8, 2)),
+                )
+                .show(ui, |ui| {
+                    if let Some(p) = menu::bar(ui, &menus) {
+                        picks.push(p);
+                    }
+                });
+            for p in picks {
+                self.handle_pick(&ctx, p, &mut f);
+            }
+        } else {
+            let picks = std::mem::take(&mut self.pending);
+            for p in picks {
+                self.handle_pick(&ctx, p, &mut f);
+            }
         }
         if self.settings.layout.quick {
             egui::Panel::top("suite_quick")
