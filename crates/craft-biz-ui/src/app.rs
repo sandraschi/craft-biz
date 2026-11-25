@@ -1209,7 +1209,7 @@ impl<A: SuiteApp> Shell<A> {
                 self.handle_pick(&ctx, p, &mut f);
             }
         }
-        if self.settings.layout.quick {
+        if !self.embedded && self.settings.layout.quick {
             egui::Panel::top("suite_quick")
                 .frame(
                     egui::Frame::new()
@@ -1248,8 +1248,10 @@ impl<A: SuiteApp> Shell<A> {
                 for (i, n) in nav.iter().enumerate() {
                     let active = i == self.view;
                     let text = match n.badge {
-                        Some((count, _)) if count > 0 => format!("{} ({count})", n.label),
-                        _ => n.label.clone(),
+                        Some((count, _)) if count > 0 => {
+                            format!("{}  {} ({count})", n.icon, n.label)
+                        }
+                        _ => format!("{}  {}", n.icon, n.label),
                     };
                     let rt = if active {
                         RichText::new(text).family(semibold())
@@ -1260,43 +1262,44 @@ impl<A: SuiteApp> Shell<A> {
                         self.view = i;
                     }
                 }
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    self.app.top_actions(ui, &mut f);
-                    if ui
-                        .button(if lang_de { "Aktionen" } else { "Actions" })
-                        .on_hover_text("Every action of this app, with a form")
-                        .clicked()
-                    {
-                        open_palette = true;
-                    }
-                    let sig_text = if rejected > 0 {
-                        format!("Signals {waiting}/{rejected}!")
-                    } else if waiting > 0 {
-                        format!("Signals {waiting}")
-                    } else {
-                        "Signals".to_string()
-                    };
-                    let sig_tone = if rejected > 0 {
-                        Tone::Danger
-                    } else if waiting > 0 {
-                        Tone::Accent
-                    } else {
-                        Tone::Neutral
-                    };
-                    let (fg, bg) = theme::tone_colors(sig_tone, dark);
-                    if ui
-                        .add(
-                            egui::Button::new(
-                                RichText::new(sig_text).color(fg).family(semibold()),
-                            )
-                            .fill(bg),
+            });
+            ui.add_space(4.0);
+            ui.horizontal_wrapped(|ui| {
+                self.app.top_actions(ui, &mut f);
+                if ui
+                    .button(if lang_de { "Aktionen" } else { "Actions" })
+                    .on_hover_text("Every action of this app, with a form")
+                    .clicked()
+                {
+                    open_palette = true;
+                }
+                let sig_text = if rejected > 0 {
+                    format!("Signals {waiting}/{rejected}!")
+                } else if waiting > 0 {
+                    format!("Signals {waiting}")
+                } else {
+                    "Signals".to_string()
+                };
+                let sig_tone = if rejected > 0 {
+                    Tone::Danger
+                } else if waiting > 0 {
+                    Tone::Accent
+                } else {
+                    Tone::Neutral
+                };
+                let (fg, bg) = theme::tone_colors(sig_tone, dark);
+                if ui
+                    .add(
+                        egui::Button::new(
+                            RichText::new(sig_text).color(fg).family(semibold()),
                         )
-                        .on_hover_text("Events from and to the other craft apps")
-                        .clicked()
-                    {
-                        toggle_dock = true;
-                    }
-                });
+                        .fill(bg),
+                    )
+                    .on_hover_text("Events from and to the other craft apps")
+                    .clicked()
+                {
+                    toggle_dock = true;
+                }
             });
             ui.add_space(4.0);
             ui.separator();
