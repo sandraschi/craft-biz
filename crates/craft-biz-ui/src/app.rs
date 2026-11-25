@@ -469,6 +469,11 @@ impl<A: SuiteApp> Shell<A> {
         self.settings.lang = if de { "de" } else { "en" }.into();
     }
 
+    pub fn set_search(&mut self, query: &str) {
+        self.search.clear();
+        self.search.push_str(query);
+    }
+
     /// Apply command-line overrides.
     pub fn with_args(mut self, a: &Args) -> Self {
         if let Some(d) = a.dark {
@@ -1101,6 +1106,9 @@ impl<A: SuiteApp> Shell<A> {
 
     /// Draw one frame into `ui` (the eframe impl and headless tests call this).
     pub fn show(&mut self, ui: &mut Ui) {
+        if self.embedded {
+            self.settings.dark = ui.visuals().dark_mode;
+        }
         let ctx = ui.ctx().clone();
         if !self.installed && !self.embedded {
             shell::install(&ctx, &self.settings);
@@ -1229,85 +1237,158 @@ impl<A: SuiteApp> Shell<A> {
                 });
         }
 
-        egui::Panel::top("suite_top")
-            .frame(
-                egui::Frame::new()
-                    .fill(t.surface)
-                    .inner_margin(egui::Margin::symmetric(14, 6))
-                    .stroke(egui::Stroke::new(1.0, t.border)),
-            )
-            .show(ui, |ui| {
-                let (waiting, rejected) = self.dock.counts();
-                let name = self.app.name();
-                let tone = self.app.tone();
-                let mut open_palette = false;
-                let mut toggle_dock = false;
-                let lang_de = f.lang_de;
-                let mut search = std::mem::take(&mut self.search);
-                shell::top_bar(
-                    ui,
-                    name,
-                    tone,
-                    |ui| {
-                        ui.add(
-                            egui::TextEdit::singleline(&mut search)
-                                .hint_text(if lang_de { "Suchen..." } else { "Search..." })
-                                .desired_width(280.0),
-                        );
-                    },
-                    |ui| {
-                        let sig_text = if rejected > 0 {
-                            format!("Signals {waiting} / {rejected} !")
-                        } else {
-                            format!("Signals {waiting}")
-                        };
-                        let tone = if rejected > 0 {
-                            Tone::Danger
-                        } else if waiting > 0 {
-                            Tone::Accent
-                        } else {
-                            Tone::Neutral
-                        };
-                        let (fg, bg) = theme::tone_colors(tone, ui.visuals().dark_mode);
-                        if ui
-                            .add(
-                                egui::Button::new(
-                                    RichText::new(sig_text).color(fg).family(semibold()),
-                                )
-                                .fill(bg),
+        if self.embedded {
+            let (waiting, rejected) = self.dock.counts();
+            let mut open_palette = false;
+            let mut toggle_dock = false;
+            let lang_de = f.lang_de;
+            let dark = ui.visuals().dark_mode;
+
+            ui.horizontal_wrapped(|ui| {
+                for (i, n) in nav.iter().enumerate() {
+                    let active = i == self.view;
+                    let text = match n.badge {
+                        Some((count, _)) if count > 0 => format!("{} ({count})", n.label),
+                        _ => n.label.clone(),
+                    };
+                    let rt = if active {
+                        RichText::new(text).family(semibold())
+                    } else {
+                        RichText::new(text)
+                    };
+                    if ui.selectable_label(active, rt).clicked() {
+                        self.view = i;
+                    }
+                }
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    self.app.top_actions(ui, &mut f);
+                    if ui
+                        .button(if lang_de { "Aktionen" } else { "Actions" })
+                        .on_hover_text("Every action of this app, with a form")
+                        .clicked()
+                    {
+                        open_palette = true;
+                    }
+                    let sig_text = if rejected > 0 {
+                        format!("Signals {waiting}/{rejected}!")
+                    } else if waiting > 0 {
+                        format!("Signals {waiting}")
+                    } else {
+                        "Signals".to_string()
+                    };
+                    let sig_tone = if rejected > 0 {
+                        Tone::Danger
+                    } else if waiting > 0 {
+                        Tone::Accent
+                    } else {
+                        Tone::Neutral
+                    };
+                    let (fg, bg) = theme::tone_colors(sig_tone, dark);
+                    if ui
+                        .add(
+                            egui::Button::new(
+                                RichText::new(sig_text).color(fg).family(semibold()),
                             )
-                            .on_hover_text("Events from and to the other craft apps")
-                            .clicked()
-                        {
-                            toggle_dock = true;
-                        }
-                        if ui
-                            .button(if lang_de {
-                                "Befehle  Ctrl+K"
-                            } else {
-                                "Commands  Ctrl+K"
-                            })
-                            .on_hover_text("Every action of this app, with a form")
-                            .clicked()
-                        {
-                            open_palette = true;
-                        }
-                        self.app.top_actions(ui, &mut f);
-                    },
-                );
-                self.search = search;
-                if open_palette {
-                    self.palette.open_list();
-                }
-                if toggle_dock {
-                    self.dock.open = !self.dock.open;
-                    self.dock.refresh(self.app.bus(), self.app.id(), true);
-                }
+                            .fill(bg),
+                        )
+                        .on_hover_text("Events from and to the other craft apps")
+                        .clicked()
+                    {
+                        toggle_dock = true;
+                    }
+                });
             });
+            ui.add_space(4.0);
+            ui.separator();
+            ui.add_space(4.0);
+            if open_palette {
+                self.palette.open_list();
+            }
+            if toggle_dock {
+                self.dock.open = !self.dock.open;
+                self.dock.refresh(self.app.bus(), self.app.id(), true);
+            }
+        } else {
+            egui::Panel::top("suite_top")
+                .frame(
+                    egui::Frame::new()
+                        .fill(t.surface)
+                        .inner_margin(egui::Margin::symmetric(14, 6))
+                        .stroke(egui::Stroke::new(1.0, t.border)),
+                )
+                .show(ui, |ui| {
+                    let (waiting, rejected) = self.dock.counts();
+                    let name = self.app.name();
+                    let tone = self.app.tone();
+                    let mut open_palette = false;
+                    let mut toggle_dock = false;
+                    let lang_de = f.lang_de;
+                    let mut search = std::mem::take(&mut self.search);
+                    shell::top_bar(
+                        ui,
+                        name,
+                        tone,
+                        |ui| {
+                            ui.add(
+                                egui::TextEdit::singleline(&mut search)
+                                    .hint_text(if lang_de { "Suchen..." } else { "Search..." })
+                                    .desired_width(280.0),
+                            );
+                        },
+                        |ui| {
+                            let sig_text = if rejected > 0 {
+                                format!("Signals {waiting} / {rejected} !")
+                            } else {
+                                format!("Signals {waiting}")
+                            };
+                            let tone = if rejected > 0 {
+                                Tone::Danger
+                            } else if waiting > 0 {
+                                Tone::Accent
+                            } else {
+                                Tone::Neutral
+                            };
+                            let (fg, bg) = theme::tone_colors(tone, ui.visuals().dark_mode);
+                            if ui
+                                .add(
+                                    egui::Button::new(
+                                        RichText::new(sig_text).color(fg).family(semibold()),
+                                    )
+                                    .fill(bg),
+                                )
+                                .on_hover_text("Events from and to the other craft apps")
+                                .clicked()
+                            {
+                                toggle_dock = true;
+                            }
+                            if ui
+                                .button(if lang_de {
+                                    "Befehle  Ctrl+K"
+                                } else {
+                                    "Commands  Ctrl+K"
+                                })
+                                .on_hover_text("Every action of this app, with a form")
+                                .clicked()
+                            {
+                                open_palette = true;
+                            }
+                            self.app.top_actions(ui, &mut f);
+                        },
+                    );
+                    self.search = search;
+                    if open_palette {
+                        self.palette.open_list();
+                    }
+                    if toggle_dock {
+                        self.dock.open = !self.dock.open;
+                        self.dock.refresh(self.app.bus(), self.app.id(), true);
+                    }
+                });
+        }
         f.search = self.search.clone();
 
         let mut status = shell::StatusClick::default();
-        if self.settings.layout.status {
+        if !self.embedded && self.settings.layout.status {
             egui::Panel::bottom("suite_status")
                 .frame(
                     egui::Frame::new()
@@ -1334,18 +1415,18 @@ impl<A: SuiteApp> Shell<A> {
                     });
                 });
         }
-        if status.toggle_theme {
+        if !self.embedded && status.toggle_theme {
             let d = !self.settings.dark;
             shell::set_dark(&ctx, &mut self.settings, d);
             self.save_settings();
         }
-        if status.reset_zoom {
+        if !self.embedded && status.reset_zoom {
             ctx.set_zoom_factor(1.0);
             self.settings.zoom = 1.0;
             self.save_settings();
         }
 
-        if self.settings.layout.nav {
+        if !self.embedded && self.settings.layout.nav {
             egui::Panel::left("suite_nav")
                 .resizable(false)
                 .exact_size(214.0)
@@ -1432,15 +1513,23 @@ impl<A: SuiteApp> Shell<A> {
 
         self.app.chat_panel(ui);
 
-        egui::CentralPanel::default()
-            .frame(
-                egui::Frame::new()
-                    .fill(t.canvas)
-                    .inner_margin(egui::Margin::same(18)),
-            )
-            .show(ui, |ui| {
-                self.app.view(ui, self.view, &mut f);
-            });
+        if self.embedded {
+            egui::Frame::new()
+                .inner_margin(egui::Margin::symmetric(2, 4))
+                .show(ui, |ui| {
+                    self.app.view(ui, self.view, &mut f);
+                });
+        } else {
+            egui::CentralPanel::default()
+                .frame(
+                    egui::Frame::new()
+                        .fill(t.canvas)
+                        .inner_margin(egui::Margin::same(18)),
+                )
+                .show(ui, |ui| {
+                    self.app.view(ui, self.view, &mut f);
+                });
+        }
 
         // Palette and result window.
         let tools = self.app.tools();
