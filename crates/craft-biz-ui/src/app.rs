@@ -1290,10 +1290,8 @@ impl<A: SuiteApp> Shell<A> {
                 let (fg, bg) = theme::tone_colors(sig_tone, dark);
                 if ui
                     .add(
-                        egui::Button::new(
-                            RichText::new(sig_text).color(fg).family(semibold()),
-                        )
-                        .fill(bg),
+                        egui::Button::new(RichText::new(sig_text).color(fg).family(semibold()))
+                            .fill(bg),
                     )
                     .on_hover_text("Events from and to the other craft apps")
                     .clicked()
