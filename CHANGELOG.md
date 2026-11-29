@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- `craft-biz-ui::app` View menu: Sidebar / Button bar / None navigation trio
+  (`shell.nav_sidebar`, `shell.nav_quick`, `shell.nav_none`) instead of the
+  per-page list (rail and quick row already list every page; custom
+  `AppMenus::view` still wins when set). Fresh installs default to the
+  sidebar only (`Layout.quick` now false); persisted settings are untouched.
+
 - `company`: one dossier for any small Austrian GmbH or FlexKapG (UID, IBAN, SVNR, Firmenbuch shape, capital at or above the statutory floor, any Austrian seat, Wien PLZ 1010-1230). A live dossier is not written until the founder has acknowledged the preparation guide. `sandrasteve_demo` is labelled demo and is not written unless the caller accepts it. Unpaid capital is reported and not posted. No Lohnverrechnung.
 - Mitarbeiterkarte on each team member: photo, SVNR, address, hire date, position, current-work text, monthly gross stored. `sandrasteve_demo` has two onboarding cards. A Geschaeftsfuehrer without an ASVG wage is not a team card. A `source: hirecraft` card may be incomplete. Payroll is not calculated.
 - `advice`: the Gruendung guide the founder reads before typing a company. GmbH, Gruendungsprivilegierung, FlexKapG. The German UG is named as not an Austrian form.

@@ -53,7 +53,49 @@ impl Default for Layout {
             nav: true,
             detail: true,
             status: true,
-            quick: true,
+            quick: false,
+        }
+    }
+}
+
+/// How the views are reached: the left rail, the top button row, or neither
+/// (palette and menus still switch views). Exactly one mode is active; the
+/// View menu offers these three instead of repeating every page entry that
+/// the rail and the row already show.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NavMode {
+    Sidebar,
+    ButtonBar,
+    None,
+}
+
+impl NavMode {
+    /// The active mode, or `None` when rail and row are both on or off in a
+    /// combination no mode describes (e.g. a settings file from before the
+    /// trio existed). Picking any mode normalises the flags.
+    pub fn of(layout: &Layout) -> Option<Self> {
+        match (layout.nav, layout.quick) {
+            (true, false) => Some(NavMode::Sidebar),
+            (false, true) => Some(NavMode::ButtonBar),
+            (false, false) => Some(NavMode::None),
+            (true, true) => None,
+        }
+    }
+
+    pub fn apply(self, layout: &mut Layout) {
+        match self {
+            NavMode::Sidebar => {
+                layout.nav = true;
+                layout.quick = false;
+            }
+            NavMode::ButtonBar => {
+                layout.nav = false;
+                layout.quick = true;
+            }
+            NavMode::None => {
+                layout.nav = false;
+                layout.quick = false;
+            }
         }
     }
 }
@@ -480,6 +522,25 @@ mod tests {
     use super::*;
 
     #[test]
+    fn nav_modes_are_mutually_exclusive_and_stick() {
+        let mut layout = Layout {
+            nav: true,
+            quick: true,
+            ..Layout::default()
+        };
+        assert_eq!(NavMode::of(&layout), None, "both on is no mode");
+        NavMode::Sidebar.apply(&mut layout);
+        assert_eq!(NavMode::of(&layout), Some(NavMode::Sidebar));
+        assert!(!layout.quick);
+        NavMode::ButtonBar.apply(&mut layout);
+        assert_eq!(NavMode::of(&layout), Some(NavMode::ButtonBar));
+        assert!(!layout.nav);
+        NavMode::None.apply(&mut layout);
+        assert_eq!(NavMode::of(&layout), Some(NavMode::None));
+        assert!(!layout.nav && !layout.quick);
+    }
+
+    #[test]
     fn settings_roundtrip_and_sanitize() {
         let dir =
             std::env::temp_dir().join(format!("craft-biz-ui-settings-{}", std::process::id()));
@@ -512,7 +573,7 @@ mod tests {
         assert_eq!(
             UiSettings::load(&p).layout,
             Layout::default(),
-            "old ui.json without layout keeps all panels"
+            "old ui.json without layout falls back to the default"
         );
         std::fs::write(&p, b"junk").unwrap();
         assert_eq!(UiSettings::load(&p), UiSettings::default());

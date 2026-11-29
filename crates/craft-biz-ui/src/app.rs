@@ -170,7 +170,8 @@ pub struct AppMenus {
     pub save_as: Option<Item>,
     /// File > Export... items.
     pub export: Vec<Item>,
-    /// Top of View (views, perspectives). Empty: one item per navigation entry.
+    /// Top of View (views, perspectives). Empty: the Sidebar / Button bar /
+    /// None navigation trio (the rail and the quick row already list pages).
     pub view: Vec<Item>,
     /// Domain menus between View and Window (Insert, Modify, Commands...).
     pub middle: Vec<Menu>,
@@ -567,7 +568,7 @@ impl<A: SuiteApp> Shell<A> {
     }
 
     /// File, Edit, View, app menus, Window, Help.
-    fn build_menus(&self, f: &Frame, nav: &[NavEntry], text_focus: bool) -> Vec<Menu> {
+    fn build_menus(&self, f: &Frame, _nav: &[NavEntry], text_focus: bool) -> Vec<Menu> {
         let de = f.lang_de;
         let t = |a: &str, b: &str| if de { a.to_string() } else { b.to_string() };
         let am = self.app.menus(f);
@@ -655,12 +656,19 @@ impl<A: SuiteApp> Shell<A> {
                 .key(cmd, Key::Comma),
         ];
 
-        // View
+        // View: three mutually exclusive navigation modes, not a copy of
+        // the page list. The rail and the quick row already list the pages;
+        // an app-supplied `am.view` still wins when it is non-empty.
+        let mode = shell::NavMode::of(&self.settings.layout);
         let mut view = if am.view.is_empty() {
-            nav.iter()
-                .enumerate()
-                .map(|(i, n)| Item::view(n.label.clone(), i))
-                .collect()
+            vec![
+                Item::action(t("Seitenleiste", "Sidebar"), "shell.nav_sidebar")
+                    .checked(mode == Some(shell::NavMode::Sidebar)),
+                Item::action(t("Schaltflächenleiste", "Button bar"), "shell.nav_quick")
+                    .checked(mode == Some(shell::NavMode::ButtonBar)),
+                Item::action(t("Keine", "None"), "shell.nav_none")
+                    .checked(mode == Some(shell::NavMode::None)),
+            ]
         } else {
             am.view
         };
@@ -1008,6 +1016,15 @@ impl<A: SuiteApp> Shell<A> {
                 self.settings.layout.nav = !self.settings.layout.nav;
                 layout_changed = true;
             }
+            "nav_sidebar" | "nav_quick" | "nav_none" => {
+                let mode = match id {
+                    "nav_sidebar" => shell::NavMode::Sidebar,
+                    "nav_quick" => shell::NavMode::ButtonBar,
+                    _ => shell::NavMode::None,
+                };
+                mode.apply(&mut self.settings.layout);
+                layout_changed = true;
+            }
             "toggle_quick" => {
                 self.settings.layout.quick = !self.settings.layout.quick;
                 layout_changed = true;
@@ -1224,9 +1241,9 @@ impl<A: SuiteApp> Shell<A> {
                             if ui
                                 .selectable_label(i == self.view, label)
                                 .on_hover_text(if f.lang_de {
-                                    "Ansicht wechseln (auch im Menü Ansicht)"
+                                    "Ansicht wechseln"
                                 } else {
-                                    "Switch view (also in the View menu)"
+                                    "Switch view"
                                 })
                                 .clicked()
                             {
