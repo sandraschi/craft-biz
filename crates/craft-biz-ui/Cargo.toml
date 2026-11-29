@@ -11,7 +11,10 @@ repository.workspace = true
 craft-biz = { path = "../craft-biz" }
 # Standalone Gantt widget, checked out next to this repo (D:\Dev\repos\egui_gantt).
 egui_gantt = { path = "../../../egui_gantt" }
-egui.workspace = true
+# Monochrome emoji (stopwatch, gear, warning) and DejaVu Sans (arrows,
+# shapes): nav icons must draw where Segoe UI Symbol is missing.
+egui = { workspace = true, features = ["monochrome_emoji_fonts"] }
+dejavu = "2.37"
 serde.workspace = true
 serde_json.workspace = true
 image.workspace = true

@@ -176,10 +176,30 @@ fn system_font(names: &[&str]) -> Option<Vec<u8>> {
         .find_map(|n| dirs.iter().find_map(|d| std::fs::read(d.join(n)).ok()))
 }
 
-/// Fonts: Segoe UI (regular, semibold, bold) and Consolas when present, egui's
-/// built-in faces as fallback. The thin default UI face is never the primary.
+/// Bundled DejaVu Sans: arrows, geometric shapes and technical symbols for
+/// machines without Segoe UI Symbol (Linux, macOS, the browser build).
+const BUNDLED_SYMBOLS: &str = "ui-dejavu";
+
+/// Fonts: Segoe UI (regular, semibold, bold) and Consolas when present, then
+/// bundled DejaVu Sans and egui's faces and monochrome emoji as fallback. The
+/// thin default UI face is never the primary.
 pub fn install_fonts(ctx: &Context) {
+    ctx.set_fonts(font_definitions(true));
+}
+
+/// The fonts every machine has, without looking for system fonts. Tests
+/// check UI text against this set, so a symbol only Windows draws is caught
+/// on Windows too.
+pub fn bundled_font_definitions() -> FontDefinitions {
+    font_definitions(false)
+}
+
+fn font_definitions(system: bool) -> FontDefinitions {
     let mut defs = FontDefinitions::default();
+    defs.font_data.insert(
+        BUNDLED_SYMBOLS.to_string(),
+        Arc::new(FontData::from_static(dejavu::sans::regular())),
+    );
     let fallback_prop = defs
         .families
         .get(&FontFamily::Proportional)
@@ -191,6 +211,9 @@ pub fn install_fonts(ctx: &Context) {
         .cloned()
         .unwrap_or_default();
     let mut add = |key: &str, files: &[&str]| -> bool {
+        if !system {
+            return false;
+        }
         match system_font(files) {
             Some(bytes) => {
                 defs.font_data
@@ -216,6 +239,7 @@ pub fn install_fonts(ctx: &Context) {
         if sym {
             v.push("ui-symbol".into());
         }
+        v.push(BUNDLED_SYMBOLS.into());
         for f in &fallback_prop {
             if !v.contains(f) {
                 v.push(f.clone());
@@ -238,8 +262,9 @@ pub fn install_fonts(ctx: &Context) {
     if sym {
         m.push("ui-symbol".into());
     }
+    m.push(BUNDLED_SYMBOLS.into());
     defs.families.insert(FontFamily::Monospace, m);
-    ctx.set_fonts(defs);
+    defs
 }
 
 /// Text sizes and spacing shared by all suite apps.
@@ -388,6 +413,22 @@ pub fn contrast(a: Color32, b: Color32) -> f32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn bundled_fonts_draw_the_suite_nav_icons_without_system_fonts() {
+        // Stopwatch, gear and warning come from the monochrome emoji fonts;
+        // arrows, triangles, the check mark and the branch sign from DejaVu.
+        // Linux and the browser build have no Segoe UI Symbol to fall back on.
+        let ctx = egui::Context::default();
+        ctx.set_fonts(super::bundled_font_definitions());
+        let mut out = ctx.run_ui(Default::default(), |_| {});
+        out.textures_delta.clear();
+        let icons =
+            "\u{23f1}\u{2699}\u{26a0}\u{2192}\u{25b2}\u{25bc}\u{25cf}\u{2713}\u{2387}\u{2261}";
+        assert!(crate::menu::missing_glyphs(&ctx, icons).is_empty());
+        let mut out = ctx.run_ui(Default::default(), |_| {});
+        out.textures_delta.clear();
+    }
 
     #[test]
     fn text_contrast_is_high_in_both_modes() {
