@@ -33,6 +33,11 @@ pub struct NavEntry {
     /// Optional caption printed above this entry (starts a group).
     pub group: Option<String>,
     pub badge: Option<(usize, Tone)>,
+    /// Explicit view id this entry navigates to. When set, rail, quick row
+    /// and embedded list jump to it; when `None` they fall back to the
+    /// entry's position, which only works while the list order matches the
+    /// view ids. Always set it when the list order differs from the ids.
+    pub view: Option<usize>,
 }
 
 impl NavEntry {
@@ -42,6 +47,7 @@ impl NavEntry {
             label: label.into(),
             group: None,
             badge: None,
+            view: None,
         }
     }
     pub fn group(mut self, caption: impl Into<String>) -> Self {
@@ -52,6 +58,15 @@ impl NavEntry {
         self.badge = Some((n, tone));
         self
     }
+    pub fn view(mut self, id: usize) -> Self {
+        self.view = Some(id);
+        self
+    }
+}
+
+/// View id an entry navigates to: its explicit id, or its list position.
+pub fn nav_target(entry: &NavEntry, position: usize) -> usize {
+    entry.view.unwrap_or(position)
 }
 
 /// A queued tool call from a view.
@@ -1239,7 +1254,7 @@ impl<A: SuiteApp> Shell<A> {
                         for (i, n) in nav.iter().enumerate() {
                             let label = format!("{}  {}", n.icon, n.label);
                             if ui
-                                .selectable_label(i == self.view, label)
+                                .selectable_label(nav_target(n, i) == self.view, label)
                                 .on_hover_text(if f.lang_de {
                                     "Ansicht wechseln"
                                 } else {
@@ -1247,7 +1262,7 @@ impl<A: SuiteApp> Shell<A> {
                                 })
                                 .clicked()
                             {
-                                self.view = i;
+                                self.view = nav_target(n, i);
                             }
                         }
                     });
@@ -1263,7 +1278,7 @@ impl<A: SuiteApp> Shell<A> {
 
             ui.horizontal_wrapped(|ui| {
                 for (i, n) in nav.iter().enumerate() {
-                    let active = i == self.view;
+                    let active = nav_target(n, i) == self.view;
                     let text = match n.badge {
                         Some((count, _)) if count > 0 => {
                             format!("{}  {} ({count})", n.icon, n.label)
@@ -1276,7 +1291,7 @@ impl<A: SuiteApp> Shell<A> {
                         RichText::new(text)
                     };
                     if ui.selectable_label(active, rt).clicked() {
-                        self.view = i;
+                        self.view = nav_target(n, i);
                     }
                 }
             });
@@ -1460,10 +1475,16 @@ impl<A: SuiteApp> Shell<A> {
                             if let Some(g) = &n.group {
                                 shell::nav_caption(ui, g);
                             }
-                            if shell::nav_item(ui, n.icon, &n.label, i == self.view, n.badge)
-                                .clicked()
+                            if shell::nav_item(
+                                ui,
+                                n.icon,
+                                &n.label,
+                                nav_target(n, i) == self.view,
+                                n.badge,
+                            )
+                            .clicked()
                             {
-                                self.view = i;
+                                self.view = nav_target(n, i);
                             }
                         }
                     });
@@ -1860,5 +1881,13 @@ mod tests {
         assert!(Args::parse_from(["--view".to_string(), "x".to_string()]).is_err());
         assert!(search_hit("mock bird", &["Mockingbird Inc.", "x"]));
         assert!(!search_hit("zebra", &["Mockingbird"]));
+    }
+
+    #[test]
+    fn explicit_nav_ids_win_over_list_position() {
+        let plain = NavEntry::new("x", "Plain");
+        assert_eq!(nav_target(&plain, 3), 3);
+        let pinned = NavEntry::new("x", "Pinned").view(20);
+        assert_eq!(nav_target(&pinned, 1), 20);
     }
 }

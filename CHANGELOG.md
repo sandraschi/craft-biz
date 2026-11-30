@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- `craft-biz-ui::NavEntry::view` + `nav_target`: rail, quick row and embedded
+  list navigate to the entry's explicit view id instead of its list position,
+  so reordering entries can no longer shift pages (Week landed on Graphs).
 - `craft-biz-ui::app` View menu: Sidebar / Button bar / None navigation trio
   (`shell.nav_sidebar`, `shell.nav_quick`, `shell.nav_none`) instead of the
   per-page list (rail and quick row already list every page; custom
