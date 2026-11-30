@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- `mcp`: `initialize` negotiates the protocol version. The client's requested
+  version is echoed when it is in `SUPPORTED_PROTOCOL_VERSIONS` (2026-07-28,
+  2025-11-25, 2025-06-18, 2025-03-26, 2024-11-05), else `PROTOCOL_VERSION`.
+  Clients that do not know 2026-07-28 (Claude Code 2.1.x) no longer drop the
+  connection after the handshake.
 - `craft-biz-ui::NavEntry::view` + `nav_target`: rail, quick row and embedded
   list navigate to the entry's explicit view id instead of its list position,
   so reordering entries can no longer shift pages (Week landed on Graphs).

@@ -11,6 +11,15 @@ use serde_json::{json, Value};
 use std::io::{BufRead, Write};
 
 pub const PROTOCOL_VERSION: &str = "2026-07-28";
+/// Versions this loop can speak. On `initialize` the client's requested version
+/// is echoed when listed here, else [`PROTOCOL_VERSION`] (MCP version negotiation).
+pub const SUPPORTED_PROTOCOL_VERSIONS: &[&str] = &[
+    PROTOCOL_VERSION,
+    "2025-11-25",
+    "2025-06-18",
+    "2025-03-26",
+    "2024-11-05",
+];
 /// Longest request line accepted. Hostile-input fence.
 pub const MAX_LINE_BYTES: usize = 4 * 1024 * 1024;
 
@@ -141,10 +150,15 @@ pub fn handle_line<H: ToolHost>(host: &mut H, line: &str) -> Option<Value> {
             if !host.resources().is_empty() {
                 caps["resources"] = json!({ "listChanged": false });
             }
+            let version = params
+                .get("protocolVersion")
+                .and_then(Value::as_str)
+                .filter(|v| SUPPORTED_PROTOCOL_VERSIONS.contains(v))
+                .unwrap_or(PROTOCOL_VERSION);
             ok_response(
                 id,
                 json!({
-                    "protocolVersion": PROTOCOL_VERSION,
+                    "protocolVersion": version,
                     "capabilities": caps,
                     "serverInfo": { "name": host.server_name(), "version": host.server_version() }
                 }),
@@ -268,6 +282,21 @@ mod tests {
 
     fn call(line: &str) -> Option<Value> {
         handle_line(&mut Echo, line)
+    }
+
+    #[test]
+    fn initialize_negotiates_protocol_version() {
+        let init = |v: &str| {
+            let line = format!(
+                r#"{{"jsonrpc":"2.0","id":1,"method":"initialize","params":{{"protocolVersion":"{v}"}}}}"#
+            );
+            call(&line).unwrap()["result"]["protocolVersion"].clone()
+        };
+        // A supported older version requested by the client is echoed back.
+        assert_eq!(init("2025-06-18"), "2025-06-18");
+        assert_eq!(init("2024-11-05"), "2024-11-05");
+        // Unknown versions fall back to the server's latest.
+        assert_eq!(init("1999-01-01"), PROTOCOL_VERSION);
     }
 
     #[test]
