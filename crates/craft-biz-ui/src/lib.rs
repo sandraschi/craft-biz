@@ -10,12 +10,14 @@
 //! - [`menu`]: Craft Menu Bar Standard bar, shortcuts, smoke parity, tofu guard.
 //! - [`bookend`]: the same File / Edit / View / Window / Help bar for a window that does not use the shell.
 //! - [`help`]: Help suite dialogs (shortcuts, docs, licenses, about, preferences).
-//! - [`gantt`]: the `egui_gantt` chart in the suite colours.
+//! - [`gantt`]: the `egui_gantt` chart in the suite colours (feature `gantt`, on by default).
+//! - [`skins`]: DJCraft-style skins (9 palettes, card decor, backdrops, Daylight light mode).
 #![deny(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
 pub mod app;
 pub mod bookend;
 pub mod coverage;
+#[cfg(feature = "gantt")]
 pub mod gantt;
 pub mod help;
 pub mod kanban;
@@ -23,6 +25,7 @@ pub mod menu;
 pub mod palette;
 pub mod shell;
 pub mod signals;
+pub mod skins;
 pub mod table;
 pub mod theme;
 pub mod widgets;
