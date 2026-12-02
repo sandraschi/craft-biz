@@ -1198,19 +1198,27 @@ pub fn skin_settings_card(ui: &mut egui::Ui, state: &mut SkinState) {
         });
         ui.add_space(4.0);
         ui.horizontal(|ui| {
-            ui.label(
+            let label = ui.label(
                 RichText::new("Backdrop intensity:")
                     .size(12.5)
                     .color(palette.text_secondary),
             );
             let mut intensity = state.backdrop_intensity;
+            // Named for screen readers via the label; the value is a plain label
+            // (the slider's built-in drag value has no accessible name).
             if ui
-                .add(egui::Slider::new(&mut intensity, 0.2..=2.0).show_value(true))
+                .add(egui::Slider::new(&mut intensity, 0.2..=2.0).show_value(false))
+                .labelled_by(label.id)
                 .changed()
             {
                 state.backdrop_intensity = intensity;
                 state.save();
             }
+            ui.label(
+                RichText::new(format!("{intensity:.1}x"))
+                    .size(12.5)
+                    .color(palette.text_secondary),
+            );
         });
         ui.add_space(2.0);
         ui.horizontal(|ui| {
