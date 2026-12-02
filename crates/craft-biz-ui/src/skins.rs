@@ -451,15 +451,12 @@ impl SkinState {
         };
         visuals.widgets.hovered.bg_stroke = Stroke::new(1.4, p.accent_a);
         visuals.widgets.hovered.fg_stroke = Stroke::new(1.2, p.text_primary);
-        visuals.widgets.active.bg_fill = p.accent_a;
-        visuals.widgets.active.fg_stroke = Stroke::new(
-            1.4,
-            if p.is_light {
-                Color32::WHITE
-            } else {
-                Color32::from_rgb(10, 14, 22)
-            },
-        );
+        // egui draws `.strong()` text in `widgets.active` fg colour, so it must be
+        // the primary text colour, not a colour meant for an accent fill. Pressed
+        // widgets therefore use the card fill with an accent outline.
+        visuals.widgets.active.bg_fill = p.card_fill;
+        visuals.widgets.active.bg_stroke = Stroke::new(1.6, p.accent_a);
+        visuals.widgets.active.fg_stroke = Stroke::new(1.4, p.text_primary);
         visuals.selection.bg_fill = Color32::from_rgba_unmultiplied(
             p.accent_a.r(),
             p.accent_a.g(),
@@ -1252,7 +1249,11 @@ mod tests {
         for skin in SkinId::ALL {
             for decor in CardDecorStyle::ALL {
                 let p = skin.palette(decor);
-                for (bg_name, bg) in [("canvas", p.canvas), ("card", p.card_fill)] {
+                for (bg_name, bg) in [
+                    ("canvas", p.canvas),
+                    ("card", p.card_fill),
+                    ("window", p.chassis),
+                ] {
                     let primary = contrast(p.text_primary, bg);
                     let secondary = contrast(p.text_secondary, bg);
                     assert!(
@@ -1264,6 +1265,36 @@ mod tests {
                         "{skin:?}/{decor:?}: secondary text on {bg_name} is {secondary:.2}:1"
                     );
                 }
+            }
+        }
+    }
+
+    /// Bold (`.strong()`) and normal text as egui will actually draw them, after
+    /// `apply_to_ctx`, against the panel and window fills. Regression test: the
+    /// strong colour used to be the pressed-button colour (dark on dark, white
+    /// on white).
+    #[test]
+    fn applied_visuals_keep_normal_and_bold_text_readable() {
+        for skin in SkinId::ALL {
+            let state = SkinState {
+                skin,
+                decor: skin.recommended_decor(),
+                ..SkinState::default()
+            };
+            let ctx = egui::Context::default();
+            state.apply_to_ctx(&ctx);
+            let v = ctx.global_style().visuals.clone();
+            for (bg_name, bg) in [("panel", v.panel_fill), ("window", v.window_fill)] {
+                let normal = contrast(v.text_color(), bg);
+                let strong = contrast(v.strong_text_color(), bg);
+                assert!(
+                    normal >= 7.0,
+                    "{skin:?}: text on {bg_name} is {normal:.2}:1"
+                );
+                assert!(
+                    strong >= 7.0,
+                    "{skin:?}: bold text on {bg_name} is {strong:.2}:1"
+                );
             }
         }
     }
