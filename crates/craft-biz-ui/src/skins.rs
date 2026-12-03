@@ -538,6 +538,9 @@ impl SkinState {
             p.canvas
         };
         visuals.override_text_color = Some(p.text_primary);
+        // Without this egui fades the primary colour for `ui.weak()` text, which gave
+        // grey on cream/white in the light skins. text_secondary is tested >= 4.5:1.
+        visuals.weak_text_color = Some(p.text_secondary);
         visuals.widgets.noninteractive.bg_fill = p.card_fill;
         visuals.widgets.noninteractive.fg_stroke = Stroke::new(1.0, p.text_primary);
         visuals.widgets.noninteractive.bg_stroke = Stroke::new(1.0, p.card_border);
@@ -1530,6 +1533,30 @@ mod tests {
                 );
             }
             output.textures_delta.clear();
+        }
+    }
+}
+
+#[cfg(test)]
+mod weak_text_tests {
+    use super::*;
+
+    #[test]
+    fn apply_to_ctx_sets_the_skin_weak_text_colour() {
+        let ctx = egui::Context::default();
+        for id in SkinId::ALL {
+            let mut st = SkinState {
+                app: String::new(),
+                ..SkinState::default()
+            };
+            st.skin = id;
+            st.apply_to_ctx(&ctx);
+            let want = st.palette().text_secondary;
+            assert_eq!(
+                ctx.global_style().visuals.weak_text_color,
+                Some(want),
+                "{id:?}"
+            );
         }
     }
 }

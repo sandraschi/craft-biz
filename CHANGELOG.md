@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- `skins`: `apply_to_ctx` sets egui's `weak_text_color` to the skin's `text_secondary`.
+  Before, `ui.weak()` text used egui's faded default, which was grey on cream/white in the
+  light skins (found clicking through lenscraft on Archive Paper). Test covers every skin.
 - `mcp`: `initialize` negotiates the protocol version. The client's requested
   version is echoed when it is in `SUPPORTED_PROTOCOL_VERSIONS` (2026-07-28,
   2025-11-25, 2025-06-18, 2025-03-26, 2024-11-05), else `PROTOCOL_VERSION`.
