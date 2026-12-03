@@ -6,6 +6,89 @@ use serde_json::{json, Value};
 use std::collections::BTreeMap;
 use std::path::Path;
 
+/// A running host on 127.0.0.1 with a NotesApp and named users.
+pub struct Harness {
+    pub handle: Option<craft_host::ServerHandle>,
+    pub url: String,
+    pub tokens: std::collections::HashMap<String, String>,
+    pub dir: tempfile::TempDir,
+}
+
+impl Harness {
+    /// Owner `joe.mocky` plus the given extra users.
+    pub fn start(extra: &[(&str, craft_host::users::Role)]) -> Harness {
+        let dir = tempfile::tempdir().unwrap();
+        let users_db = dir.path().join("notes.users.db");
+        let mut tokens = std::collections::HashMap::new();
+        let owner = craft_host::bootstrap_owner(&users_db, "joe.mocky")
+            .unwrap()
+            .unwrap();
+        tokens.insert("joe.mocky".to_string(), owner);
+        {
+            let mut store = craft_host::users::UserStore::open(&users_db).unwrap();
+            for (name, role) in extra {
+                let (_, t) = store.create(name, *role, false).unwrap();
+                tokens.insert(name.to_string(), t);
+            }
+        }
+        let cfg = craft_host::HostConfig {
+            bind: "127.0.0.1:0".parse().unwrap(),
+            users_db,
+            data_dir: dir.path().join("data"),
+        };
+        let handle = craft_host::serve(NotesApp::default(), cfg).unwrap();
+        let url = format!("http://{}", handle.local_addr);
+        Harness {
+            handle: Some(handle),
+            url,
+            tokens,
+            dir,
+        }
+    }
+
+    pub fn token(&self, user: &str) -> &str {
+        &self.tokens[user]
+    }
+
+    pub fn stop(&mut self) {
+        if let Some(h) = self.handle.take() {
+            h.shutdown().unwrap();
+        }
+    }
+}
+
+pub fn agent() -> ureq::Agent {
+    ureq::Agent::config_builder()
+        .http_status_as_error(false)
+        .build()
+        .into()
+}
+
+/// POST /cmd as `token` (None = no header). Returns status and JSON body.
+pub fn cmd(url: &str, token: Option<&str>, tool: &str, args: Value) -> (u16, Value) {
+    let mut req = agent().post(format!("{url}/cmd"));
+    if let Some(t) = token {
+        req = req.header("Authorization", format!("Bearer {t}"));
+    }
+    let mut resp = req
+        .send_json(json!({ "tool": tool, "args": args }))
+        .unwrap();
+    let status = resp.status().as_u16();
+    let body = resp.body_mut().read_json::<Value>().unwrap_or(Value::Null);
+    (status, body)
+}
+
+pub fn get(url: &str, path: &str, token: Option<&str>) -> (u16, Value) {
+    let mut req = agent().get(format!("{url}{path}"));
+    if let Some(t) = token {
+        req = req.header("Authorization", format!("Bearer {t}"));
+    }
+    let mut resp = req.call().unwrap();
+    let status = resp.status().as_u16();
+    let body = resp.body_mut().read_json::<Value>().unwrap_or(Value::Null);
+    (status, body)
+}
+
 #[derive(Default)]
 pub struct NotesApp {
     notes: BTreeMap<i64, Value>,
@@ -36,22 +119,29 @@ impl HostApp for NotesApp {
     }
     fn call(&mut self, actor: &str, tool: &str, args: &Value) -> Result<Value, String> {
         match tool {
-            "notes_list" => Ok(json!({ "notes": self.notes.values().cloned().collect::<Vec<_>>() })),
+            "notes_list" => {
+                Ok(json!({ "notes": self.notes.values().cloned().collect::<Vec<_>>() }))
+            }
             "notes_put" => {
                 let id = args["id"].as_i64().ok_or("id required")?;
                 let text = args["text"].as_str().ok_or("text required")?;
                 let version = args["version"].as_i64().unwrap_or(0);
                 let current = self.notes.get(&id).cloned();
-                let have = current.as_ref().and_then(|n| n["version"].as_i64()).unwrap_or(0);
+                let have = current
+                    .as_ref()
+                    .and_then(|n| n["version"].as_i64())
+                    .unwrap_or(0);
                 if have != version {
                     let cur = current.unwrap_or(Value::Null);
                     let by = cur["last_actor"].as_str().unwrap_or("").to_string();
                     return Err(conflict(cur, &by));
                 }
-                let note = json!({ "id": id, "text": text, "version": have + 1, "last_actor": actor });
+                let note =
+                    json!({ "id": id, "text": text, "version": have + 1, "last_actor": actor });
                 self.notes.insert(id, note.clone());
                 let eid = self.events.len() as i64 + 1;
-                self.events.push(json!({ "id": eid, "kind": "note.put", "note": id, "actor": actor }));
+                self.events
+                    .push(json!({ "id": eid, "kind": "note.put", "note": id, "actor": actor }));
                 Ok(note)
             }
             "notes_boom" => panic!("boom"),
@@ -68,7 +158,11 @@ impl HostApp for NotesApp {
             .collect())
     }
     fn backup_to(&mut self, dest: &Path) -> Result<(), String> {
-        std::fs::write(dest, serde_json::to_vec(&self.notes.values().collect::<Vec<_>>()).map_err(|e| e.to_string())?)
-            .map_err(|e| e.to_string())
+        std::fs::write(
+            dest,
+            serde_json::to_vec(&self.notes.values().collect::<Vec<_>>())
+                .map_err(|e| e.to_string())?,
+        )
+        .map_err(|e| e.to_string())
     }
 }

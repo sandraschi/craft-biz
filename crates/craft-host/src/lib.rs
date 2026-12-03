@@ -6,12 +6,15 @@
 //! same shape as their MCP `ToolHost`.
 #![deny(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
+mod admin;
 pub mod app;
 pub mod net;
+pub mod server;
 pub mod users;
 
 pub use app::{conflict, parse_conflict, Conflict, HostApp};
 pub use net::check_bind;
+pub use server::{bootstrap_owner, serve, HostConfig, ServerHandle};
 
 /// Errors raised by the host itself (not by the craft's tools).
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
