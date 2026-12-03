@@ -10,7 +10,7 @@ use crate::net::check_bind;
 use crate::users::{Role, User, UserStore};
 use crate::HostError;
 use axum::body::Bytes;
-use axum::extract::{DefaultBodyLimit, State};
+use axum::extract::{DefaultBodyLimit, Query, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
@@ -24,6 +24,10 @@ use std::time::{Duration, Instant};
 
 /// Largest request body accepted (same fence as the MCP stdio loop).
 pub const MAX_BODY_BYTES: usize = craft_biz::mcp::MAX_LINE_BYTES;
+/// Longest a `GET /events` long-poll waits.
+pub const MAX_WAIT_S: u64 = 30;
+/// Events returned per `GET /events` call.
+pub const EVENTS_PAGE: usize = 500;
 
 pub struct HostConfig {
     pub bind: SocketAddr,
@@ -153,6 +157,7 @@ fn router<A: HostApp>(shared: Arc<Shared<A>>) -> Router {
         .route("/health", get(health::<A>))
         .route("/tools", get(tools::<A>))
         .route("/cmd", post(cmd::<A>))
+        .route("/events", get(events::<A>))
         .layer(DefaultBodyLimit::max(MAX_BODY_BYTES))
         .with_state(shared)
 }
@@ -235,6 +240,71 @@ async fn cmd<A: HostApp>(
         started.elapsed().as_millis()
     );
     reply(status, body)
+}
+
+#[derive(serde::Deserialize)]
+struct EventsQuery {
+    since: Option<i64>,
+    wait: Option<u64>,
+}
+
+fn last_id(events: &[Value], since: i64) -> i64 {
+    events
+        .iter()
+        .filter_map(|e| e["id"].as_i64())
+        .max()
+        .unwrap_or(since)
+}
+
+async fn fetch_events<A: HostApp>(
+    s: &Arc<Shared<A>>,
+    since: i64,
+) -> Result<Vec<Value>, (u16, Value)> {
+    let s2 = s.clone();
+    match tokio::task::spawn_blocking(move || lock(&s2.app).events_since(since, EVENTS_PAGE)).await
+    {
+        Ok(Ok(v)) => Ok(v),
+        Ok(Err(e)) => Err(err(422, &e)),
+        Err(_) => Err(err(500, "internal error")),
+    }
+}
+
+/// `GET /events?since=<id>&wait=<s>`: history newer than `since`; when there
+/// is none, waits for the next write or `wait` seconds (capped at 30).
+async fn events<A: HostApp>(
+    State(s): State<Arc<Shared<A>>>,
+    headers: HeaderMap,
+    Query(q): Query<EventsQuery>,
+) -> Response {
+    let token = bearer(&headers);
+    let s2 = s.clone();
+    match tokio::task::spawn_blocking(move || authenticate(&s2, token.as_deref())).await {
+        Ok(Ok(_)) => {}
+        Ok(Err((st, v))) => return reply(st, v),
+        Err(_) => return reply(500, json!({ "ok": false, "error": "internal error" })),
+    }
+    let since = q.since.unwrap_or(0).max(0);
+    let wait_s = q.wait.unwrap_or(0).min(MAX_WAIT_S);
+    // Register for the wake-up before reading, so a write between the read
+    // and the wait is not missed.
+    let mut notified = std::pin::pin!(s.notify.notified());
+    notified.as_mut().enable();
+    let mut evs = match fetch_events(&s, since).await {
+        Ok(v) => v,
+        Err((st, v)) => return reply(st, v),
+    };
+    if evs.is_empty() && wait_s > 0 {
+        let _ = tokio::time::timeout(Duration::from_secs(wait_s), notified).await;
+        evs = match fetch_events(&s, since).await {
+            Ok(v) => v,
+            Err((st, v)) => return reply(st, v),
+        };
+    }
+    let last = last_id(&evs, since);
+    reply(
+        200,
+        json!({ "events": evs, "last_id": last, "wait_s": wait_s }),
+    )
 }
 
 /// Runs on a blocking thread. Returns (status, body, user name, tool name).
@@ -334,6 +404,46 @@ pub fn host_tools() -> Vec<Value> {
             "host_user_list",
             "List users with role and state (never tokens).",
             json!({}),
+            &[],
+        ),
+        tool(
+            "host_user_create",
+            "Create a user (owner, member or viewer; agent=true for an AI agent). Returns the token once.",
+            json!({
+                "name": { "type": "string" },
+                "role": { "type": "string", "enum": ["owner", "member", "viewer"] },
+                "agent": { "type": "boolean" }
+            }),
+            &["name", "role"],
+        ),
+        tool(
+            "host_user_role",
+            "Change a user's role. The last owner cannot be demoted.",
+            json!({ "name": { "type": "string" }, "role": { "type": "string", "enum": ["owner", "member", "viewer"] } }),
+            &["name", "role"],
+        ),
+        tool(
+            "host_user_disable",
+            "Disable or re-enable a user. The last owner cannot be disabled.",
+            json!({ "name": { "type": "string" }, "disabled": { "type": "boolean" } }),
+            &["name", "disabled"],
+        ),
+        tool(
+            "host_token_rotate",
+            "Issue a new token for a user; the old one stops working. Returns the token once.",
+            json!({ "name": { "type": "string" } }),
+            &["name"],
+        ),
+        tool(
+            "host_backup",
+            "Write a consistent copy of the craft database to data_dir/backups.",
+            json!({}),
+            &[],
+        ),
+        tool(
+            "host_audit_export",
+            "Write the history since an event id as JSON lines to data_dir/audit.",
+            json!({ "since": { "type": "integer" } }),
             &[],
         ),
     ]

@@ -1,17 +1,51 @@
 //! Owner-only `host_*` tools, called through `POST /cmd`.
 
 use crate::app::HostApp;
-use crate::server::Shared;
+use crate::server::{Shared, EVENTS_PAGE};
+use crate::users::Role;
 use serde_json::{json, Value};
+use std::io::Write;
+use std::path::{Path, PathBuf};
 
 fn lock<T>(m: &std::sync::Mutex<T>) -> std::sync::MutexGuard<'_, T> {
     m.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
-pub(crate) fn call<A: HostApp>(s: &Shared<A>, tool: &str, _args: &Value) -> Result<Value, String> {
+fn str_arg<'a>(args: &'a Value, key: &str) -> Result<&'a str, String> {
+    args.get(key)
+        .and_then(Value::as_str)
+        .ok_or_else(|| format!("{key} is required"))
+}
+
+fn role_arg(args: &Value) -> Result<Role, String> {
+    str_arg(args, "role")?
+        .parse()
+        .map_err(|e: crate::HostError| e.to_string())
+}
+
+/// `<dir>/<app>-<YYYYMMDD-HHMMSS>[-n].<ext>`, never an existing file.
+fn fresh_path(dir: &Path, app: &str, ext: &str) -> Result<PathBuf, String> {
+    std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+    let stamp = chrono::Local::now().format("%Y%m%d-%H%M%S");
+    for n in 0..1000 {
+        let name = if n == 0 {
+            format!("{app}-{stamp}.{ext}")
+        } else {
+            format!("{app}-{stamp}-{n}.{ext}")
+        };
+        let p = dir.join(name);
+        if !p.exists() {
+            return Ok(p);
+        }
+    }
+    Err("too many files with the same timestamp".into())
+}
+
+pub(crate) fn call<A: HostApp>(s: &Shared<A>, tool: &str, args: &Value) -> Result<Value, String> {
+    let e = |e: crate::HostError| e.to_string();
     match tool {
         "host_status" => {
-            let users = lock(&s.users).list().map_err(|e| e.to_string())?;
+            let users = lock(&s.users).list().map_err(e)?;
             Ok(json!({
                 "app": s.app_name,
                 "version": s.app_version,
@@ -22,8 +56,63 @@ pub(crate) fn call<A: HostApp>(s: &Shared<A>, tool: &str, _args: &Value) -> Resu
             }))
         }
         "host_user_list" => {
-            let users = lock(&s.users).list().map_err(|e| e.to_string())?;
+            let users = lock(&s.users).list().map_err(e)?;
             Ok(json!({ "users": users }))
+        }
+        "host_user_create" => {
+            let name = str_arg(args, "name")?;
+            let role = role_arg(args)?;
+            let agent = args.get("agent").and_then(Value::as_bool).unwrap_or(false);
+            let (user, token) = lock(&s.users).create(name, role, agent).map_err(e)?;
+            Ok(json!({ "user": user, "token": token }))
+        }
+        "host_user_role" => {
+            let name = str_arg(args, "name")?;
+            lock(&s.users).set_role(name, role_arg(args)?).map_err(e)?;
+            Ok(json!({ "name": name, "role": role_arg(args)?.as_str() }))
+        }
+        "host_user_disable" => {
+            let name = str_arg(args, "name")?;
+            let disabled = args
+                .get("disabled")
+                .and_then(Value::as_bool)
+                .ok_or("disabled is required")?;
+            lock(&s.users).set_disabled(name, disabled).map_err(e)?;
+            Ok(json!({ "name": name, "disabled": disabled }))
+        }
+        "host_token_rotate" => {
+            let name = str_arg(args, "name")?;
+            let token = lock(&s.users).rotate(name).map_err(e)?;
+            Ok(json!({ "name": name, "token": token }))
+        }
+        "host_backup" => {
+            let path = fresh_path(&s.data_dir.join("backups"), &s.app_name, "db")?;
+            lock(&s.app).backup_to(&path)?;
+            Ok(json!({ "path": path.display().to_string() }))
+        }
+        "host_audit_export" => {
+            let mut since = args
+                .get("since")
+                .and_then(Value::as_i64)
+                .unwrap_or(0)
+                .max(0);
+            let path = fresh_path(&s.data_dir.join("audit"), &s.app_name, "jsonl")?;
+            let mut out =
+                std::io::BufWriter::new(std::fs::File::create(&path).map_err(|e| e.to_string())?);
+            let mut count = 0u64;
+            loop {
+                let page = lock(&s.app).events_since(since, EVENTS_PAGE)?;
+                for ev in &page {
+                    writeln!(out, "{ev}").map_err(|e| e.to_string())?;
+                    count += 1;
+                }
+                match page.last().and_then(|ev| ev["id"].as_i64()) {
+                    Some(id) if page.len() == EVENTS_PAGE && id > since => since = id,
+                    _ => break,
+                }
+            }
+            out.flush().map_err(|e| e.to_string())?;
+            Ok(json!({ "path": path.display().to_string(), "count": count }))
         }
         other => Err(format!("unknown host tool {other}")),
     }
