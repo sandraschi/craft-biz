@@ -20,7 +20,10 @@ rusqlite.workspace = true
 sha2.workspace = true
 getrandom.workspace = true
 hex.workspace = true
-keyring.workspace = true
+keyring-core.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+windows-native-keyring-store.workspace = true
 
 [dev-dependencies]
 tempfile.workspace = true
