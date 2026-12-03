@@ -1,5 +1,5 @@
 [workspace]
-members = ["crates/craft-biz", "crates/craft-biz-ui"]
+members = ["crates/craft-biz", "crates/craft-biz-ui", "crates/craft-host"]
 resolver = "2"
 
 [workspace.package]
@@ -17,6 +17,16 @@ uuid = { version = "1", features = ["v7", "serde"] }
 thiserror = "2"
 egui = "0.37"
 image = { version = "0.25", default-features = false, features = ["png"] }
+# craft-host only (the one crate in this workspace allowed to open sockets)
+axum = { version = "0.8", default-features = false, features = ["http1", "json", "query", "tokio"] }
+tokio = { version = "1", features = ["rt-multi-thread", "net", "sync", "time"] }
+ureq = { version = "3", features = ["json"] }
+rusqlite = { version = "0.43", features = ["bundled"] }
+sha2 = "0.11"
+getrandom = "0.4"
+hex = "0.4"
+keyring = "4"
+tempfile = "3"
 
 [workspace.lints.rust]
 unsafe_code = "forbid"

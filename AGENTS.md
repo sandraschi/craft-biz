@@ -15,7 +15,11 @@ Shared library for the back-office craft apps. Read
 
 ## Rules
 
-- Library only. No UI crates, no clap, no network, no ports.
+- Library only. No UI crates, no clap, no network, no ports in the `craft-biz` kernel crate.
+- `crates/craft-host` is the one crate allowed to open sockets: the shared multi-user host
+  (axum on tokio, ureq client). Its rules: bind localhost by default, refuse public and
+  wildcard addresses, never log or return a raw token except once at creation, and keep
+  tokio inside craft-host so the crafts stay synchronous.
 - Zero-panic: `unwrap`, `expect`, `panic!`, `todo!`, `unimplemented!` are denied
   outside tests. Every fallible path returns `craft_biz::Result`.
 - Money is integer cents. Never introduce `f64` for amounts.
