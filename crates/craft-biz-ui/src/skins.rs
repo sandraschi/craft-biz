@@ -319,6 +319,42 @@ pub struct SkinPalette {
     pub decor: CardDecorStyle,
 }
 
+impl SkinPalette {
+    /// The suite colour tokens for this palette, for apps that paint with
+    /// [`crate::theme::Tokens`] (the back-office crafts) instead of the skin
+    /// fields directly. Text keeps the skin's contrast guarantees (primary at
+    /// least 7:1, secondary at least 4.5:1, tested below); `on_accent` is
+    /// whichever of near-black and white reads better on the accent.
+    pub fn tokens(&self) -> crate::theme::Tokens {
+        let dark_ink = Color32::from_rgb(0x07, 0x0A, 0x12);
+        let on_accent = if crate::theme::contrast(dark_ink, self.accent_a)
+            >= crate::theme::contrast(Color32::WHITE, self.accent_a)
+        {
+            dark_ink
+        } else {
+            Color32::WHITE
+        };
+        let mix = |a: Color32, b: Color32, t: f32| {
+            let m = |x: u8, y: u8| ((x as f32) * t + (y as f32) * (1.0 - t)).round() as u8;
+            Color32::from_rgb(m(a.r(), b.r()), m(a.g(), b.g()), m(a.b(), b.b()))
+        };
+        crate::theme::Tokens {
+            dark: !self.is_light,
+            canvas: self.canvas,
+            surface: self.card_fill,
+            sunken: self.chassis,
+            text: self.text_primary,
+            text_weak: self.text_secondary,
+            border: self.card_border,
+            border_strong: self.text_secondary,
+            accent: self.accent_a,
+            on_accent,
+            accent_soft: mix(self.accent_a, self.card_fill, 0.22),
+            shadow: Color32::from_black_alpha(if self.is_light { 38 } else { 140 }),
+        }
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SkinState {
     pub skin: SkinId,
@@ -1304,6 +1340,37 @@ mod tests {
                     "{skin:?}: bold text on {bg_name} is {strong:.2}:1"
                 );
             }
+        }
+    }
+
+    /// Apps that paint with suite tokens get readable text from every skin:
+    /// text and weak text on the surfaces they are drawn on, accent used as
+    /// link and heading text, and text on an accent fill.
+    #[test]
+    fn skin_tokens_keep_suite_contrast() {
+        for skin in SkinId::ALL {
+            let t = skin.palette(skin.recommended_decor()).tokens();
+            for (bg_name, bg) in [
+                ("surface", t.surface),
+                ("sunken", t.sunken),
+                ("canvas", t.canvas),
+            ] {
+                let text = contrast(t.text, bg);
+                let weak = contrast(t.text_weak, bg);
+                let accent = contrast(t.accent, bg);
+                assert!(text >= 7.0, "{skin:?}: text on {bg_name} is {text:.2}:1");
+                assert!(
+                    weak >= 4.5,
+                    "{skin:?}: weak text on {bg_name} is {weak:.2}:1"
+                );
+                assert!(
+                    accent >= 4.5,
+                    "{skin:?}: accent text on {bg_name} is {accent:.2}:1"
+                );
+            }
+            let on = contrast(t.on_accent, t.accent);
+            assert!(on >= 4.5, "{skin:?}: on_accent is {on:.2}:1");
+            assert_eq!(t.dark, !skin.palette(CardDecorStyle::Clean).is_light);
         }
     }
 
