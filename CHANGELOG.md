@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+- New crate `craft-host`: shared multi-user host for the back-office crafts.
+  One process owns the craft's SQLite file; team members call the craft's tools
+  over HTTP (`POST /cmd`) with per-user tokens and owner/member/viewer roles.
+  Stale versions answer 409 with who changed the record, `GET /events` is a
+  long-poll change feed, owners manage users, rotate tokens, back up and export
+  the audit trail through `host_*` tools. Binds to localhost by default and
+  refuses public and wildcard addresses. `LocalSink` / `RemoteSink` give crafts
+  one `CommandSink` for local and `--server` mode; tokens live in Windows
+  Credential Manager. AGENTS.md: craft-host is the one crate allowed to open sockets.
 - `skins`: `apply_to_ctx` sets egui's `weak_text_color` to the skin's `text_secondary`.
   Before, `ui.weak()` text used egui's faded default, which was grey on cream/white in the
   light skins (found clicking through lenscraft on Archive Paper). Test covers every skin.

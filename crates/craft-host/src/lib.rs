@@ -11,12 +11,14 @@ pub mod app;
 pub mod client;
 pub mod net;
 pub mod server;
+pub mod smoke;
 pub mod tokens;
 pub mod users;
 
 pub use app::{conflict, parse_conflict, Conflict, HostApp};
 pub use net::check_bind;
 pub use server::{bootstrap_owner, serve, HostConfig, ServerHandle};
+pub use smoke::smoke;
 
 /// Errors raised by the host itself (not by the craft's tools).
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]

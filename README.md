@@ -50,11 +50,57 @@ let net = Money::parse_de("1.000,00")?;
 let tax = Money::tax_from_net(net, TaxKey::V20.rate_pct())?; // 200,00
 ```
 
+## craft-host: sharing a craft with a team
+
+`crates/craft-host` lets a small team on several machines work on one craft
+database at the same time. One host process owns the SQLite file and is its
+only writer; everyone else calls the craft's own tools over HTTP. First user:
+dealcraft. taskcraft's Tier 10 is meant to plug into the same crate.
+Design: `mcp-central-docs/projects/craft-fleet-expansion/specs/2026-12-03-dealcraft-and-craft-host-design.md`.
+
+**Adopting it in a craft**
+
+1. Implement `craft_host::HostApp` (name, version, tools, `is_read_only`,
+   `call(actor, tool, args)`, `events_since`, `backup_to`). It is the MCP
+   `ToolHost` shape plus the actor, the change feed and backups.
+2. Report a stale record version with `craft_host::conflict(current, changed_by)`.
+3. Add `<craft> serve --port P --bind ADDR` (calls `craft_host::serve`, prints
+   the owner token once via `bootstrap_owner`) and `serve --smoke`
+   (`craft_host::smoke`).
+4. Give the app, CLI and MCP a `--server <url>` that swaps `LocalSink` for
+   `RemoteSink`; screens are written once against `CommandSink`.
+5. Register the port in `mcp-central-docs/operations/WEBAPP_PORTS.md` before
+   the first commit that uses it.
+
+**Endpoints**: `GET /health` (no token), `GET /tools`, `POST /cmd`
+(`{"tool", "args"}`, same shapes as MCP `tools/call`), `GET /events?since=&wait=`
+(long-poll, at most 30 s). Answers: 200, 401 token missing or unknown,
+403 role, 404 unknown tool, 409 conflict with `current` and `changed_by`,
+413 body over 4 MiB, 422 tool error, 500 tool panicked (the host recovers).
+
+**Rules it enforces**
+
+- Binds to localhost by default. LAN (10/8, 172.16/12, 192.168/16) and
+  Tailscale (100.64/10, fd7a:115c:a1e0::/48) only on explicit request;
+  `0.0.0.0`, `::` and public addresses are refused. No TLS here: use Tailscale.
+- Roles: owner, member, viewer. Viewers call read-only tools only; only owners
+  call the `host_*` tools (users, roles, token rotation, backup, audit export).
+- Tokens (`ch_` + 64 hex) are shown once at creation and stored on the host as
+  SHA-256 only. Clients keep them in Windows Credential Manager
+  (`craft_host::tokens`). Never logged, never in a URL.
+- The craft records the real actor (`user:<name>` or `agent:<name>`).
+- A client that loses the host gets `SinkError::Offline`; the craft UI goes
+  read-only. There is no offline edit queue.
+
 ## Status
 
 v0.1.0, 51 tests (33 kernel, 18 UI incl. headless drag and drop and menu parity), clippy `-D warnings` clean with unwrap/expect/panic denied and `unsafe_code` forbidden.
 Real logic throughout; nothing here is a demo or stub. The EKR seed chart is
 data to be checked against your Steuerberater's chart, not an authority.
+
+craft-host (added 2026-12-03): 34 tests (9 unit, 19 HTTP server, 5 client,
+1 smoke) plus 1 ignored test against the real Windows Credential Manager.
+Not yet used by a craft; dealcraft is the first planned user.
 
 ## Planned: skills and in-app chat (2026-11-14, not built)
 
