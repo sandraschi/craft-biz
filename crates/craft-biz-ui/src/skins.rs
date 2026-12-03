@@ -103,10 +103,14 @@ pub enum SkinId {
     LcarsStarfleet,
     BaroqueGold,
     DaylightStudio,
+    /// Warm paper and ink, for reading-heavy apps (WikiCraft). Light.
+    ArchivePaper,
+    /// Archive Paper at night: dark sepia, cream text, amber accent.
+    ArchivePaperNight,
 }
 
 impl SkinId {
-    pub const ALL: [Self; 9] = [
+    pub const ALL: [Self; 11] = [
         Self::BattleConsole,
         Self::CockpitDark,
         Self::ClubMidnight,
@@ -116,6 +120,8 @@ impl SkinId {
         Self::LcarsStarfleet,
         Self::BaroqueGold,
         Self::DaylightStudio,
+        Self::ArchivePaper,
+        Self::ArchivePaperNight,
     ];
 
     pub fn label(self) -> &'static str {
@@ -129,6 +135,8 @@ impl SkinId {
             Self::LcarsStarfleet => "Star Trek LCARS",
             Self::BaroqueGold => "Baroque Velvet & Gold",
             Self::DaylightStudio => "Daylight Studio (Light)",
+            Self::ArchivePaper => "Archive Paper (Light)",
+            Self::ArchivePaperNight => "Archive Paper Night",
         }
     }
 
@@ -143,6 +151,8 @@ impl SkinId {
             Self::LcarsStarfleet => "LCARS",
             Self::BaroqueGold => "Baroque",
             Self::DaylightStudio => "Daylight",
+            Self::ArchivePaper => "Paper",
+            Self::ArchivePaperNight => "Paper Night",
         }
     }
 
@@ -151,7 +161,8 @@ impl SkinId {
             Self::LcarsStarfleet => CardDecorStyle::LcarsBracket,
             Self::BaroqueGold => CardDecorStyle::OrnateDoubleBorder,
             Self::ShockingPink | Self::SynthwaveOutrun => CardDecorStyle::NeonGlow,
-            Self::DaylightStudio => CardDecorStyle::Clean,
+            Self::DaylightStudio | Self::ArchivePaper => CardDecorStyle::Clean,
+            Self::ArchivePaperNight => CardDecorStyle::OrnateDoubleBorder,
             _ => CardDecorStyle::DropShadow,
         }
     }
@@ -161,8 +172,23 @@ impl SkinId {
             Self::LcarsStarfleet => BackdropStyle::StarfieldWarp,
             Self::BaroqueGold => BackdropStyle::BaroqueDamask,
             Self::CarbonDeck => BackdropStyle::CarbonWeave,
-            Self::DaylightStudio => BackdropStyle::Solid,
+            Self::DaylightStudio | Self::ArchivePaper | Self::ArchivePaperNight => {
+                BackdropStyle::Solid
+            }
             _ => BackdropStyle::SparkleClub,
+        }
+    }
+
+    /// Light palette (Daylight Studio, Archive Paper).
+    pub fn is_light(self) -> bool {
+        self.palette(CardDecorStyle::Clean).is_light
+    }
+
+    /// The skin the Sun/Moon toggle goes to from a dark skin.
+    pub fn light_partner(self) -> Self {
+        match self {
+            Self::ArchivePaperNight => Self::ArchivePaper,
+            _ => Self::DaylightStudio,
         }
     }
 
@@ -283,6 +309,34 @@ impl SkinId {
                 accent_b: Color32::from_rgb(225, 92, 122),
                 accent_ok: Color32::from_rgb(82, 204, 150),
                 accent_warn: Color32::from_rgb(245, 185, 66),
+                decor,
+            },
+            Self::ArchivePaper => SkinPalette {
+                is_light: true,
+                canvas: Color32::from_rgb(236, 228, 211),
+                chassis: Color32::from_rgb(244, 238, 224),
+                card_fill: Color32::from_rgb(251, 248, 240),
+                card_border: Color32::from_rgb(176, 158, 126),
+                text_primary: Color32::from_rgb(28, 22, 16), // Iron-gall ink
+                text_secondary: Color32::from_rgb(78, 62, 44), // Sepia
+                accent_a: Color32::from_rgb(122, 52, 18),    // Oxblood
+                accent_b: Color32::from_rgb(30, 78, 118),    // Ink blue
+                accent_ok: Color32::from_rgb(34, 104, 56),
+                accent_warn: Color32::from_rgb(146, 78, 0),
+                decor,
+            },
+            Self::ArchivePaperNight => SkinPalette {
+                is_light: false,
+                canvas: Color32::from_rgb(22, 19, 15),
+                chassis: Color32::from_rgb(30, 26, 21),
+                card_fill: Color32::from_rgb(38, 33, 27),
+                card_border: Color32::from_rgb(112, 94, 70),
+                text_primary: Color32::from_rgb(242, 234, 216), // Cream
+                text_secondary: Color32::from_rgb(204, 190, 164),
+                accent_a: Color32::from_rgb(226, 174, 112), // Lamp amber
+                accent_b: Color32::from_rgb(146, 184, 222),
+                accent_ok: Color32::from_rgb(134, 202, 144),
+                accent_warn: Color32::from_rgb(236, 182, 84),
                 decor,
             },
             Self::DaylightStudio => SkinPalette {
@@ -434,15 +488,19 @@ impl SkinState {
         self.skin = skin;
         self.decor = skin.recommended_decor();
         self.backdrop = skin.recommended_backdrop();
-        if skin != SkinId::DaylightStudio {
+        if !skin.is_light() {
             self.last_dark = skin;
         }
         self.save();
     }
 
     pub fn toggle_daylight(&mut self) {
-        if self.skin == SkinId::DaylightStudio {
-            let target = if self.last_dark == SkinId::DaylightStudio {
+        if self.skin.is_light() {
+            // Back to dark: Archive Paper pairs with its night version,
+            // other light skins return to the last dark skin.
+            let target = if self.skin == SkinId::ArchivePaper {
+                SkinId::ArchivePaperNight
+            } else if self.last_dark.is_light() {
                 SkinId::BattleConsole
             } else {
                 self.last_dark
@@ -450,7 +508,7 @@ impl SkinState {
             self.select(target);
         } else {
             self.last_dark = self.skin;
-            self.select(SkinId::DaylightStudio);
+            self.select(self.skin.light_partner());
         }
     }
 
@@ -1172,7 +1230,7 @@ pub fn skin_toolbar_controls(ui: &mut egui::Ui, state: &mut SkinState) {
         let next = state.skin.next();
         state.select(next);
     }
-    if theme_toggle_button(ui, state.skin == SkinId::DaylightStudio) {
+    if theme_toggle_button(ui, state.skin.is_light()) {
         state.toggle_daylight();
     }
 }
@@ -1372,6 +1430,27 @@ mod tests {
             assert!(on >= 4.5, "{skin:?}: on_accent is {on:.2}:1");
             assert_eq!(t.dark, !skin.palette(CardDecorStyle::Clean).is_light);
         }
+    }
+
+    /// The Sun/Moon toggle always lands on the other mode: every dark skin
+    /// has a light partner, and Archive Paper pairs with its night version.
+    #[test]
+    fn light_partners_are_light_and_archive_paper_pairs_up() {
+        for skin in SkinId::ALL {
+            if !skin.is_light() {
+                assert!(skin.light_partner().is_light(), "{skin:?}");
+            }
+        }
+        assert!(SkinId::ArchivePaper.is_light());
+        assert!(!SkinId::ArchivePaperNight.is_light());
+        assert_eq!(
+            SkinId::ArchivePaperNight.light_partner(),
+            SkinId::ArchivePaper
+        );
+        assert_eq!(
+            SkinId::BattleConsole.light_partner(),
+            SkinId::DaylightStudio
+        );
     }
 
     /// Each app keeps its own skin.json; the app name is never written into it.
