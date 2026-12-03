@@ -7,8 +7,10 @@
 #![deny(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
 pub mod app;
+pub mod net;
 
 pub use app::{conflict, parse_conflict, Conflict, HostApp};
+pub use net::check_bind;
 
 /// Errors raised by the host itself (not by the craft's tools).
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
