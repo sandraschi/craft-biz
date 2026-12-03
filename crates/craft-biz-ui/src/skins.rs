@@ -474,7 +474,13 @@ impl SkinState {
         state
     }
 
+    /// Writes %LOCALAPPDATA%\<app>\skin.json. An empty `app` never writes:
+    /// apps give their tests a state with `app: String::new()` so a test that
+    /// picks a skin cannot overwrite the user's file.
     pub fn save(&self) {
+        if self.app.is_empty() {
+            return;
+        }
         let path = Self::config_path(&self.app);
         if let Some(parent) = path.parent() {
             let _ = std::fs::create_dir_all(parent);
@@ -1466,6 +1472,26 @@ mod tests {
             "app name leaked into skin.json: {json}"
         );
         assert_eq!(SkinState::default().app, "craft");
+    }
+
+    /// With no app name nothing is written, even when a skin is picked.
+    #[test]
+    fn empty_app_never_writes() {
+        let base = std::env::var("LOCALAPPDATA").unwrap_or_else(|_| ".".to_string());
+        let stray = std::path::Path::new(&base).join("skin.json");
+        let before = std::fs::metadata(&stray)
+            .ok()
+            .and_then(|m| m.modified().ok());
+        let mut state = SkinState {
+            app: String::new(),
+            ..SkinState::default()
+        };
+        state.select(SkinId::BaroqueGold);
+        state.toggle_daylight();
+        let after = std::fs::metadata(&stray)
+            .ok()
+            .and_then(|m| m.modified().ok());
+        assert_eq!(before, after, "an app-less state wrote {}", stray.display());
     }
 
     /// The backdrop must stay inside the central panel: every shape it emits

@@ -9,10 +9,11 @@ repository.workspace = true
 
 [dependencies]
 craft-biz = { path = "../craft-biz" }
-# Standalone Gantt widget, checked out next to this repo (D:\Dev\repos\egui_gantt).
-# Optional so apps that take craft-biz-ui as a git dependency (no sibling
-# checkout) can build with default-features = false.
-egui_gantt = { path = "../../../egui_gantt", optional = true }
+# Standalone Gantt widget (github.com/sandraschi/egui_gantt). A git dependency,
+# not a sibling-checkout path, so apps that take craft-biz-ui from git resolve
+# it too. To work on egui_gantt locally, add a [patch] in your own checkout.
+# Optional: apps without a Gantt view build with default-features = false.
+egui_gantt = { git = "https://github.com/sandraschi/egui_gantt", optional = true }
 # Monochrome emoji (stopwatch, gear, warning) and DejaVu Sans (arrows,
 # shapes): nav icons must draw where Segoe UI Symbol is missing.
 egui = { workspace = true, features = ["monochrome_emoji_fonts"] }

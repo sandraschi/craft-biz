@@ -95,9 +95,28 @@ pub fn tokens(dark: bool) -> Tokens {
     }
 }
 
-/// Current tokens for a context.
+/// Where [`set_tokens`] keeps an app's own tokens in the context's temp data.
+fn override_id() -> egui::Id {
+    egui::Id::unique("craft_biz_ui_theme_tokens")
+}
+
+/// Make [`current`] return these tokens for this context, e.g. a skin's
+/// (`skins::SkinPalette::tokens`), so the kanban, table and pills follow the
+/// skin instead of the plain dark or light theme. Call again when the skin changes.
+pub fn set_tokens(ctx: &Context, tokens: Tokens) {
+    ctx.data_mut(|d| d.insert_temp(override_id(), tokens));
+}
+
+/// Drop tokens set with [`set_tokens`]; [`current`] follows dark or light again.
+pub fn clear_tokens(ctx: &Context) {
+    ctx.data_mut(|d| d.remove::<Tokens>(override_id()));
+}
+
+/// Current tokens for a context: those from [`set_tokens`] when an app set them,
+/// otherwise the suite theme for the current dark or light mode.
 pub fn current(ctx: &Context) -> Tokens {
-    tokens(ctx.global_style().visuals.dark_mode)
+    ctx.data(|d| d.get_temp::<Tokens>(override_id()))
+        .unwrap_or_else(|| tokens(ctx.global_style().visuals.dark_mode))
 }
 
 /// (foreground, background) of a tone. Foreground on background is >= 7:1.
@@ -413,6 +432,19 @@ pub fn contrast(a: Color32, b: Color32) -> f32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// An app's own tokens (a skin's) win over the plain theme until cleared.
+    #[test]
+    fn set_tokens_overrides_current_until_cleared() {
+        let ctx = egui::Context::default();
+        let plain = current(&ctx);
+        let mut mine = tokens(true);
+        mine.accent = Color32::from_rgb(212, 175, 55);
+        set_tokens(&ctx, mine);
+        assert_eq!(current(&ctx).accent, mine.accent);
+        clear_tokens(&ctx);
+        assert_eq!(current(&ctx).accent, plain.accent);
+    }
 
     #[test]
     fn bundled_fonts_draw_the_suite_nav_icons_without_system_fonts() {
