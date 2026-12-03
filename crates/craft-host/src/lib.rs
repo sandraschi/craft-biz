@@ -8,6 +8,7 @@
 
 pub mod app;
 pub mod net;
+pub mod users;
 
 pub use app::{conflict, parse_conflict, Conflict, HostApp};
 pub use net::check_bind;
