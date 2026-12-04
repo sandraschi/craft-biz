@@ -178,21 +178,72 @@ pub fn bold() -> FontFamily {
     FontFamily::Name("bold".into())
 }
 
-fn system_font(names: &[&str]) -> Option<Vec<u8>> {
-    let dirs: Vec<std::path::PathBuf> = [
+/// System CJK faces, one per script, first file found wins: Japanese (kana and
+/// kanji), Chinese (simplified Han), Korean (Hangul). Windows, then macOS, then
+/// Linux (`fonts-noto-cjk`). Han characters shared by all three take the
+/// Japanese form, since that face comes first.
+const CJK_FONTS: [(&str, &[&str]); 3] = [
+    (
+        "ui-cjk-ja",
+        &[
+            "YuGothR.ttc",
+            "YuGothM.ttc",
+            "meiryo.ttc",
+            "msgothic.ttc",
+            "\u{30d2}\u{30e9}\u{30ae}\u{30ce}\u{89d2}\u{30b4}\u{30b7}\u{30c3}\u{30af} W3.ttc",
+            "NotoSansCJK-Regular.ttc",
+        ],
+    ),
+    (
+        "ui-cjk-zh",
+        &[
+            "msyh.ttc",
+            "simsun.ttc",
+            "PingFang.ttc",
+            "Hiragino Sans GB.ttc",
+            "STHeiti Light.ttc",
+        ],
+    ),
+    ("ui-cjk-ko", &["malgun.ttf", "AppleSDGothicNeo.ttc"]),
+];
+
+/// Which CJK fallback faces this machine has (by key), without reading them.
+/// Tests use it to enforce CJK coverage where the fonts exist.
+pub fn cjk_fonts_found() -> Vec<&'static str> {
+    CJK_FONTS
+        .iter()
+        .filter(|(_, files)| system_font_path(files).is_some())
+        .map(|(key, _)| *key)
+        .collect()
+}
+
+fn font_dirs() -> Vec<std::path::PathBuf> {
+    [
         std::env::var("WINDIR")
             .ok()
             .map(|w| std::path::Path::new(&w).join("Fonts")),
         Some(std::path::PathBuf::from("C:\\Windows\\Fonts")),
         Some(std::path::PathBuf::from("/usr/share/fonts/truetype/dejavu")),
+        Some(std::path::PathBuf::from("/usr/share/fonts/opentype/noto")),
         Some(std::path::PathBuf::from("/System/Library/Fonts")),
+        Some(std::path::PathBuf::from(
+            "/System/Library/Fonts/Supplemental",
+        )),
     ]
     .into_iter()
     .flatten()
-    .collect();
+    .collect()
+}
+
+fn system_font_path(names: &[&str]) -> Option<std::path::PathBuf> {
+    let dirs = font_dirs();
     names
         .iter()
-        .find_map(|n| dirs.iter().find_map(|d| std::fs::read(d.join(n)).ok()))
+        .find_map(|n| dirs.iter().map(|d| d.join(n)).find(|p| p.is_file()))
+}
+
+fn system_font(names: &[&str]) -> Option<Vec<u8>> {
+    system_font_path(names).and_then(|p| std::fs::read(p).ok())
 }
 
 /// Bundled DejaVu Sans: arrows, geometric shapes and technical symbols for
@@ -247,6 +298,13 @@ fn font_definitions(system: bool) -> FontDefinitions {
     let boldf = add("ui-bold", &["segoeuib.ttf", "DejaVuSans-Bold.ttf"]);
     let mono = add("ui-mono", &["consola.ttf", "DejaVuSansMono.ttf"]);
     let sym = add("ui-symbol", &["seguisym.ttf"]);
+    // CJK last in every chain, so they only fill gaps: without them the JA/KO/ZH
+    // locales and Japanese or Chinese place names render as empty boxes.
+    let cjk: Vec<String> = CJK_FONTS
+        .iter()
+        .filter(|(key, files)| add(key, files))
+        .map(|(key, _)| key.to_string())
+        .collect();
     let chain = |first: Option<&str>| -> Vec<String> {
         let mut v: Vec<String> = Vec::new();
         if let Some(f) = first {
@@ -264,6 +322,7 @@ fn font_definitions(system: bool) -> FontDefinitions {
                 v.push(f.clone());
             }
         }
+        v.extend(cjk.iter().cloned());
         v
     };
     defs.families.insert(FontFamily::Proportional, chain(None));
@@ -282,6 +341,7 @@ fn font_definitions(system: bool) -> FontDefinitions {
         m.push("ui-symbol".into());
     }
     m.push(BUNDLED_SYMBOLS.into());
+    m.extend(cjk.iter().cloned());
     defs.families.insert(FontFamily::Monospace, m);
     defs
 }
