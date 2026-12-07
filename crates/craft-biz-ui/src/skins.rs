@@ -2,7 +2,7 @@
 //! Moved here from devcraft on 2026-12-02 so every app uses one copy.
 //!
 //! Ships 9 curated studio palettes (Battle Console, Cockpit Dark, Club Midnight,
-//! Carbon Deck, Shocking Pink Club, Synthwave Outrun, Star Trek LCARS,
+//! Carbon Deck, Shocking Pink Club, Synthwave Outrun, Starship Console,
 //! Baroque Velvet & Gold, Daylight Studio) with configurable card decorations
 //! (DropShadow, NeonGlow, LcarsBracket, OrnateDoubleBorder, Clean), six animated
 //! background backdrops (Solid, Brushed Metal, Carbon Weave, Sparkle Club,
@@ -42,7 +42,7 @@ impl CardDecorStyle {
             Self::DropShadow => "Bold Drop Shadow",
             Self::NeonGlow => "Neon Outer Glow",
             Self::OrnateDoubleBorder => "Baroque Double Frame",
-            Self::LcarsBracket => "LCARS Starfleet Bracket",
+            Self::LcarsBracket => "Pill Bracket",
         }
     }
 }
@@ -76,7 +76,7 @@ impl BackdropStyle {
             Self::Solid => "Solid",
             Self::BrushedMetal => "Brushed Metal",
             Self::CarbonWeave => "Carbon Weave",
-            Self::StarfieldWarp => "Starfield Warp (LCARS)",
+            Self::StarfieldWarp => "Starfield Warp",
             Self::BaroqueDamask => "Baroque Gold Damask",
             Self::RobotCircuit => "Robot Circuit & Gears",
         }
@@ -132,7 +132,7 @@ impl SkinId {
             Self::CarbonDeck => "Carbon Deck",
             Self::ShockingPink => "Shocking Pink Club",
             Self::SynthwaveOutrun => "Synthwave Outrun",
-            Self::LcarsStarfleet => "Star Trek LCARS",
+            Self::LcarsStarfleet => "Starship Console",
             Self::BaroqueGold => "Baroque Velvet & Gold",
             Self::DaylightStudio => "Daylight Studio (Light)",
             Self::ArchivePaper => "Archive Paper (Light)",
@@ -148,7 +148,7 @@ impl SkinId {
             Self::CarbonDeck => "Carbon",
             Self::ShockingPink => "Pink",
             Self::SynthwaveOutrun => "Synthwave",
-            Self::LcarsStarfleet => "LCARS",
+            Self::LcarsStarfleet => "Starship",
             Self::BaroqueGold => "Baroque",
             Self::DaylightStudio => "Daylight",
             Self::ArchivePaper => "Paper",
