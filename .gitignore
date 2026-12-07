@@ -6,3 +6,7 @@
 *.db-wal
 *.db-shm
 .superpowers/
+
+# editor and agent backup files
+*.bak-*
+*.bak_*
