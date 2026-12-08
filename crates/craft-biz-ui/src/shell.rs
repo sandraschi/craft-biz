@@ -248,7 +248,11 @@ impl Toasts {
                             ui.set_max_width(420.0);
                             ui.horizontal(|ui| {
                                 ui.label(RichText::new(&t.text).color(fg).family(semibold()));
-                                if ui.small_button("x").on_hover_text("close").clicked() {
+                                if ui
+                                    .small_button("x")
+                                    .on_hover_text(crate::catalog::tr("close"))
+                                    .clicked()
+                                {
                                     close = Some(i);
                                 }
                             });
@@ -426,7 +430,7 @@ pub fn status_bar(
                 ui.label(RichText::new(m).color(theme::tone_colors(tone, t.dark).0));
             }
             None => {
-                ui.label(RichText::new("Ready").color(t.text_weak));
+                ui.label(RichText::new(crate::catalog::tr("Ready")).color(t.text_weak));
             }
         }
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -439,14 +443,16 @@ pub fn status_bar(
             ui.separator();
             if ui
                 .button(if dark { "Light" } else { "Dark" })
-                .on_hover_text("Switch light / dark")
+                .on_hover_text(crate::catalog::tr("Switch light / dark"))
                 .clicked()
             {
                 out.toggle_theme = true;
             }
             if ui
                 .button(format!("{:.0}%", zoom * 100.0))
-                .on_hover_text("Zoom: Ctrl + mouse wheel, Ctrl +/-; click to reset")
+                .on_hover_text(crate::catalog::tr(
+                    "Zoom: Ctrl + mouse wheel, Ctrl +/-; click to reset",
+                ))
                 .clicked()
             {
                 out.reset_zoom = true;

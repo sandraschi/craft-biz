@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- German for the shared kit. New `craft_biz_ui::catalog`: English-keyed `de.tsv`
+  catalogs in the craft-i18n format, read without new dependencies (`Catalog::tr`,
+  `trf` with `{name}` placeholders, `problems` for tests), and one process-wide
+  language switch (`set_german`) that the shell and bookend set every frame. The
+  command palette, data table, kanban, signals dock, status bar, skin settings and
+  the shell's tooltips, dialogs and toasts now show German from
+  `crates/craft-biz-ui/i18n/de.tsv`.
 - New crate `craft-host`: shared multi-user host for the back-office crafts.
   One process owns the craft's SQLite file; team members call the craft's tools
   over HTTP (`POST /cmd`) with per-user tokens and owner/member/viewer roles.

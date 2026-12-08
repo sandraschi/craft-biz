@@ -293,10 +293,10 @@ impl<'a> Table<'a> {
             ui.horizontal(|ui| {
                 ui.add(
                     egui::TextEdit::singleline(&mut mem.filter)
-                        .hint_text("Filter...")
+                        .hint_text(crate::catalog::tr("Filter..."))
                         .desired_width(260.0),
                 );
-                if !mem.filter.is_empty() && ui.button("Clear").clicked() {
+                if !mem.filter.is_empty() && ui.button(crate::catalog::tr("Clear")).clicked() {
                     mem.filter.clear();
                 }
                 let n = self.order(&mem).len();
@@ -336,7 +336,7 @@ impl<'a> Table<'a> {
             );
             let resp = ui
                 .interact(r, self.id.with(("h", i)), Sense::click())
-                .on_hover_text("Sort")
+                .on_hover_text(crate::catalog::tr("Sort"))
                 .on_hover_cursor(egui::CursorIcon::PointingHand);
             if resp.clicked() {
                 mem.sort = match mem.sort {

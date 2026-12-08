@@ -12,11 +12,13 @@
 //! - [`help`]: Help suite dialogs (shortcuts, docs, licenses, about, preferences).
 //! - [`gantt`]: the `egui_gantt` chart in the suite colours (feature `gantt`, on by default).
 //! - [`skins`]: DJCraft-style skins (11 palettes, card decor, backdrops, Daylight light mode).
+//! - [`catalog`]: English-keyed German catalogs (craft-i18n format) and the process-wide language switch.
 //! - [`i18n`]: 7-locale Craft UI chrome dictionary (`en/de/fr/es/ja/ko/zh`) + selector widget.
 #![deny(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
 pub mod app;
 pub mod bookend;
+pub mod catalog;
 pub mod coverage;
 #[cfg(feature = "gantt")]
 pub mod gantt;

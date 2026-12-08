@@ -426,7 +426,10 @@ fn help_center_ui(
         }
         HelpTab::Functions => {
             let body = if sections.functions.is_empty() {
-                format!("No dedicated Functions section in {} HELP.md.", info.name)
+                crate::catalog::trf(
+                    "No dedicated Functions section in {app} HELP.md.",
+                    &[("app", &info.name)],
+                )
             } else {
                 sections.functions
             };
@@ -657,7 +660,13 @@ fn about_ui(ui: &mut Ui, info: &AppInfo, de: bool) {
     ui.vertical_centered(|ui| {
         ui.add_space(6.0);
         ui.label(RichText::new(&info.name).family(theme::bold()).size(26.0));
-        ui.label(RichText::new(format!("Version {}", info.version)).size(15.0));
+        ui.label(
+            RichText::new(crate::catalog::trf(
+                "Version {version}",
+                &[("version", &info.version)],
+            ))
+            .size(15.0),
+        );
         ui.add_space(4.0);
         if !info.description.is_empty() {
             ui.label(&info.description);

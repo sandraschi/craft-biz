@@ -521,7 +521,10 @@ impl<'a> Board<'a> {
                             );
                         }
                         let resp = resp.on_hover_text(if collapsed {
-                            format!("{}: click to expand", col.title)
+                            crate::catalog::trf(
+                                "{column}: click to expand",
+                                &[("column", &col.title)],
+                            )
                         } else {
                             "Click to collapse".to_string()
                         });
@@ -532,7 +535,7 @@ impl<'a> Board<'a> {
                             );
                             let pr = ui
                                 .interact(plus, self.id.with(("add", ci)), Sense::click())
-                                .on_hover_text("Add here")
+                                .on_hover_text(crate::catalog::tr("Add here"))
                                 .on_hover_cursor(CursorIcon::PointingHand);
                             if pr.hovered() {
                                 ui.painter()
@@ -647,7 +650,10 @@ impl<'a> Board<'a> {
                             );
                             if let (Some(Err(reason)), true) = (&verdict, hovering) {
                                 let g = ui.painter().layout(
-                                    format!("Not allowed: {reason}"),
+                                    crate::catalog::trf(
+                                        "Not allowed: {reason}",
+                                        &[("reason", &reason)],
+                                    ),
                                     FontId::new(13.0, semibold()),
                                     theme::tone_colors(Tone::Danger, dark).0,
                                     w - 24.0,
@@ -726,7 +732,10 @@ impl<'a> Board<'a> {
                                 }
                                 if let Some(reason) = &card.blocked {
                                     if resp.hovered() && drag.is_none() {
-                                        resp.clone().on_hover_text(format!("Blocked: {reason}"));
+                                        resp.clone().on_hover_text(crate::catalog::trf(
+                                            "Blocked: {reason}",
+                                            &[("reason", &reason)],
+                                        ));
                                     }
                                 }
                                 if resp.double_clicked() {
@@ -735,12 +744,15 @@ impl<'a> Board<'a> {
                                     events.push(Event::Select(card.id.clone()));
                                 }
                                 resp.context_menu(|ui| {
-                                    if ui.button("Open").clicked() {
+                                    if ui.button(crate::catalog::tr("Open")).clicked() {
                                         events.push(Event::Open(card.id.clone()));
                                         ui.close();
                                     }
                                     ui.separator();
-                                    ui.label(egui::RichText::new("Move to").family(semibold()));
+                                    ui.label(
+                                        egui::RichText::new(crate::catalog::tr("Move to"))
+                                            .family(semibold()),
+                                    );
                                     for target in
                                         self.columns.iter().filter(|c| c.id != card.column)
                                     {

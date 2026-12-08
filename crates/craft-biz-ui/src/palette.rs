@@ -118,21 +118,25 @@ impl Form {
                 }
                 _ if t.is_empty() => {
                     if f.required {
-                        return Err(format!("{} is required", f.name));
+                        return Err(crate::catalog::trf(
+                            "{field} is required",
+                            &[("field", &f.name)],
+                        ));
                     }
                     continue;
                 }
                 Kind::Str | Kind::Enum(_) => Value::String(t.to_string()),
-                Kind::Int => t
-                    .parse::<i64>()
-                    .map(Value::from)
-                    .map_err(|_| format!("{}: whole number expected", f.name))?,
+                Kind::Int => t.parse::<i64>().map(Value::from).map_err(|_| {
+                    crate::catalog::trf("{field}: whole number expected", &[("field", &f.name)])
+                })?,
                 Kind::Num => t
                     .replace(',', ".")
                     .parse::<f64>()
                     .ok()
                     .and_then(|n| serde_json::Number::from_f64(n).map(Value::Number))
-                    .ok_or_else(|| format!("{}: number expected", f.name))?,
+                    .ok_or_else(|| {
+                        crate::catalog::trf("{field}: number expected", &[("field", &f.name)])
+                    })?,
                 Kind::Json => {
                     serde_json::from_str(t).map_err(|e| format!("{}: JSON: {e}", f.name))?
                 }
@@ -277,7 +281,7 @@ impl Palette {
         let mut run = None;
         let mut open = true;
         let t = theme::current(ctx);
-        egui::Window::new(RichText::new("Command palette").family(semibold()))
+        egui::Window::new(RichText::new(crate::catalog::tr("Command palette")).family(semibold()))
             .id(egui::Id::unique("craft_palette"))
             .collapsible(false)
             .resizable(false)
@@ -288,7 +292,7 @@ impl Palette {
                 ui.set_min_width(620.0);
                 if let Some(form) = &mut self.form {
                     ui.horizontal(|ui| {
-                        if ui.button("< All commands").clicked() {
+                        if ui.button(crate::catalog::tr("< All commands")).clicked() {
                             run = Some(("__back".to_string(), Value::Null));
                         }
                         ui.label(
@@ -361,7 +365,11 @@ impl Palette {
                                                     })
                                                     .hint_text(&f.description),
                                             );
-                                            if pathlike && ui.button("Browse...").clicked() {
+                                            if pathlike
+                                                && ui
+                                                    .button(crate::catalog::tr("Browse..."))
+                                                    .clicked()
+                                            {
                                                 let dlg = rfd::FileDialog::new();
                                                 let picked = if f.name.contains("dir")
                                                     || f.name.contains("folder")
@@ -381,8 +389,10 @@ impl Palette {
                                         }
                                     });
                                     if f.nullable {
-                                        ui.checkbox(&mut f.null, "clear")
-                                            .on_hover_text("Send null: removes the value");
+                                        ui.checkbox(&mut f.null, crate::catalog::tr("clear"))
+                                            .on_hover_text(crate::catalog::tr(
+                                                "Send null: removes the value",
+                                            ));
                                     }
                                 });
                                 ui.end_row();
@@ -414,7 +424,7 @@ impl Palette {
                 } else {
                     let r = ui.add(
                         egui::TextEdit::singleline(&mut self.query)
-                            .hint_text("Type to search commands...")
+                            .hint_text(crate::catalog::tr("Type to search commands..."))
                             .desired_width(f32::INFINITY),
                     );
                     if self.focus_query {
@@ -480,7 +490,10 @@ impl Palette {
                                 }
                             }
                             if list.is_empty() {
-                                ui.label(RichText::new("No command matches.").color(t.text_weak));
+                                ui.label(
+                                    RichText::new(crate::catalog::tr("No command matches."))
+                                        .color(t.text_weak),
+                                );
                             }
                         });
                     if let Some(tl) = chosen {
@@ -559,7 +572,7 @@ pub fn result_view(ui: &mut egui::Ui, v: &Value) {
             });
         }
     }
-    egui::CollapsingHeader::new(RichText::new("Raw JSON").color(t.text_weak))
+    egui::CollapsingHeader::new(RichText::new(crate::catalog::tr("Raw JSON")).color(t.text_weak))
         .id_salt("raw_json")
         .show(ui, |ui| {
             let mut s = serde_json::to_string_pretty(v).unwrap_or_default();

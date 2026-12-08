@@ -53,6 +53,7 @@ impl Bar {
     /// Draw the bar and any open Help or palette window.
     pub fn show(&mut self, ui: &mut Ui, spec: &Spec<'_>) -> Change {
         let ctx = ui.ctx().clone();
+        crate::catalog::set_german(spec.lang_de);
         ctx.options_mut(|o| o.zoom_with_keyboard = true);
         if (ctx.zoom_factor() - spec.zoom).abs() > 1e-3 {
             ctx.set_zoom_factor(spec.zoom.clamp(ZOOM_MIN, ZOOM_MAX));
@@ -163,30 +164,33 @@ impl Bar {
         }
         let mut open = true;
         let mut chosen: Option<Picked> = None;
-        egui::Window::new(format!("Command Palette - {}", spec.name))
-            .collapsible(false)
-            .open(&mut open)
-            .anchor(egui::Align2::CENTER_TOP, egui::vec2(0.0, 48.0))
-            .default_width(420.0)
-            .show(ctx, |ui| {
-                ui.text_edit_singleline(&mut self.filter);
-                let q = self.filter.to_lowercase();
-                egui::ScrollArea::vertical()
-                    .max_height(320.0)
-                    .show(ui, |ui| {
-                        for it in menu::leaves(menus) {
-                            if !it.enabled || it.label.is_empty() {
-                                continue;
-                            }
-                            if !q.is_empty() && !it.label.to_lowercase().contains(&q) {
-                                continue;
-                            }
-                            if ui.button(&it.label).clicked() {
-                                chosen = it_pick(it);
-                            }
+        egui::Window::new(crate::catalog::trf(
+            "Command Palette - {app}",
+            &[("app", &spec.name)],
+        ))
+        .collapsible(false)
+        .open(&mut open)
+        .anchor(egui::Align2::CENTER_TOP, egui::vec2(0.0, 48.0))
+        .default_width(420.0)
+        .show(ctx, |ui| {
+            ui.text_edit_singleline(&mut self.filter);
+            let q = self.filter.to_lowercase();
+            egui::ScrollArea::vertical()
+                .max_height(320.0)
+                .show(ui, |ui| {
+                    for it in menu::leaves(menus) {
+                        if !it.enabled || it.label.is_empty() {
+                            continue;
                         }
-                    });
-            });
+                        if !q.is_empty() && !it.label.to_lowercase().contains(&q) {
+                            continue;
+                        }
+                        if ui.button(&it.label).clicked() {
+                            chosen = it_pick(it);
+                        }
+                    }
+                });
+        });
         if !open {
             self.palette = false;
         }

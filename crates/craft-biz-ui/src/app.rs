@@ -880,7 +880,10 @@ impl<A: SuiteApp> Shell<A> {
                 self.view = 0;
                 self.result = None;
                 self.settings.push_recent(&path);
-                self.toasts.ok(format!("opened {}", path.display()));
+                self.toasts.ok(crate::catalog::trf(
+                    "opened {path}",
+                    &[("path", &path.display())],
+                ));
                 self.db = Some(path);
                 self.save_settings();
                 if let Err(e) = self.app.reload() {
@@ -1102,7 +1105,10 @@ impl<A: SuiteApp> Shell<A> {
         }
         if let Some(p) = &self.settings_path {
             if let Err(e) = self.settings.save(p) {
-                self.toasts.err(format!("settings not saved: {e}"));
+                self.toasts.err(crate::catalog::trf(
+                    "settings not saved: {error}",
+                    &[("error", &e)],
+                ));
             }
         }
     }
@@ -1115,7 +1121,8 @@ impl<A: SuiteApp> Shell<A> {
                 } else {
                     call.label.clone()
                 };
-                self.toasts.ok(format!("{label}: done"));
+                self.toasts
+                    .ok(crate::catalog::trf("{label}: done", &[("label", &label)]));
                 if call.show {
                     self.result = Some((call.tool.clone(), v));
                 }
@@ -1141,6 +1148,7 @@ impl<A: SuiteApp> Shell<A> {
         if self.embedded {
             self.settings.dark = ui.visuals().dark_mode;
         }
+        crate::catalog::set_german(self.settings.lang != "en");
         let ctx = ui.ctx().clone();
         if !self.installed && !self.embedded {
             shell::install(&ctx, &self.settings);
@@ -1300,15 +1308,18 @@ impl<A: SuiteApp> Shell<A> {
                 self.app.top_actions(ui, &mut f);
                 if ui
                     .button(if lang_de { "Aktionen" } else { "Actions" })
-                    .on_hover_text("Every action of this app, with a form")
+                    .on_hover_text(crate::catalog::tr("Every action of this app, with a form"))
                     .clicked()
                 {
                     open_palette = true;
                 }
                 let sig_text = if rejected > 0 {
-                    format!("Signals {waiting}/{rejected}!")
+                    crate::catalog::trf(
+                        "Signals {waiting}/{rejected}!",
+                        &[("waiting", &waiting), ("rejected", &rejected)],
+                    )
                 } else if waiting > 0 {
-                    format!("Signals {waiting}")
+                    crate::catalog::trf("Signals {waiting}", &[("waiting", &waiting)])
                 } else {
                     "Signals".to_string()
                 };
@@ -1325,7 +1336,9 @@ impl<A: SuiteApp> Shell<A> {
                         egui::Button::new(RichText::new(sig_text).color(fg).family(semibold()))
                             .fill(bg),
                     )
-                    .on_hover_text("Events from and to the other craft apps")
+                    .on_hover_text(crate::catalog::tr(
+                        "Events from and to the other craft apps",
+                    ))
                     .clicked()
                 {
                     toggle_dock = true;
@@ -1370,9 +1383,12 @@ impl<A: SuiteApp> Shell<A> {
                         },
                         |ui| {
                             let sig_text = if rejected > 0 {
-                                format!("Signals {waiting} / {rejected} !")
+                                crate::catalog::trf(
+                                    "Signals {waiting} / {rejected} !",
+                                    &[("waiting", &waiting), ("rejected", &rejected)],
+                                )
                             } else {
-                                format!("Signals {waiting}")
+                                crate::catalog::trf("Signals {waiting}", &[("waiting", &waiting)])
                             };
                             let tone = if rejected > 0 {
                                 Tone::Danger
@@ -1389,7 +1405,9 @@ impl<A: SuiteApp> Shell<A> {
                                     )
                                     .fill(bg),
                                 )
-                                .on_hover_text("Events from and to the other craft apps")
+                                .on_hover_text(crate::catalog::tr(
+                                    "Events from and to the other craft apps",
+                                ))
                                 .clicked()
                             {
                                 toggle_dock = true;
@@ -1400,7 +1418,9 @@ impl<A: SuiteApp> Shell<A> {
                                 } else {
                                     "Commands  Ctrl+K"
                                 })
-                                .on_hover_text("Every action of this app, with a form")
+                                .on_hover_text(crate::catalog::tr(
+                                    "Every action of this app, with a form",
+                                ))
                                 .clicked()
                             {
                                 open_palette = true;
@@ -1506,7 +1526,7 @@ impl<A: SuiteApp> Shell<A> {
                 .show(ui, |ui| {
                     act = self.dock.show(ui, &consumes, &emits);
                     if self.app.drain_tool().is_none() && !consumes.is_empty() {
-                        ui.label("This app has no inbox tool.");
+                        ui.label(crate::catalog::tr("This app has no inbox tool."));
                     }
                 });
             match act {
@@ -1626,14 +1646,17 @@ impl<A: SuiteApp> Shell<A> {
         if let Some((tool, v)) = &self.result {
             let mut open = true;
             let title = tool.clone();
-            egui::Window::new(RichText::new(format!("Result: {title}")).family(semibold()))
-                .id(egui::Id::unique("suite_result"))
-                .open(&mut open)
-                .default_width(640.0)
-                .default_height(460.0)
-                .show(&ctx, |ui| {
-                    egui::ScrollArea::vertical().show(ui, |ui| palette::result_view(ui, v));
-                });
+            egui::Window::new(
+                RichText::new(crate::catalog::trf("Result: {title}", &[("title", &title)]))
+                    .family(semibold()),
+            )
+            .id(egui::Id::unique("suite_result"))
+            .open(&mut open)
+            .default_width(640.0)
+            .default_height(460.0)
+            .show(&ctx, |ui| {
+                egui::ScrollArea::vertical().show(ui, |ui| palette::result_view(ui, v));
+            });
             if !open {
                 self.result = None;
             }
@@ -1641,24 +1664,26 @@ impl<A: SuiteApp> Shell<A> {
         // Confirmations.
         let mut answer = None;
         if let Some(c) = &self.confirm {
-            egui::Window::new(RichText::new("Please confirm").family(semibold()))
-                .id(egui::Id::unique("suite_confirm"))
-                .collapsible(false)
-                .resizable(false)
-                .anchor(egui::Align2::CENTER_CENTER, egui::vec2(0.0, -40.0))
-                .show(&ctx, |ui| {
-                    ui.set_max_width(460.0);
-                    ui.label(RichText::new(&c.question).size(15.5));
-                    ui.add_space(10.0);
-                    ui.horizontal(|ui| {
-                        if widgets::primary(ui, "Yes, do it").clicked() {
-                            answer = Some(true);
-                        }
-                        if ui.button("Cancel").clicked() {
-                            answer = Some(false);
-                        }
-                    });
+            egui::Window::new(
+                RichText::new(crate::catalog::tr("Please confirm")).family(semibold()),
+            )
+            .id(egui::Id::unique("suite_confirm"))
+            .collapsible(false)
+            .resizable(false)
+            .anchor(egui::Align2::CENTER_CENTER, egui::vec2(0.0, -40.0))
+            .show(&ctx, |ui| {
+                ui.set_max_width(460.0);
+                ui.label(RichText::new(&c.question).size(15.5));
+                ui.add_space(10.0);
+                ui.horizontal(|ui| {
+                    if widgets::primary(ui, "Yes, do it").clicked() {
+                        answer = Some(true);
+                    }
+                    if ui.button(crate::catalog::tr("Cancel")).clicked() {
+                        answer = Some(false);
+                    }
                 });
+            });
         }
         match answer {
             Some(true) => {

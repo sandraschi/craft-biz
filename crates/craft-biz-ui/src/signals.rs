@@ -100,12 +100,16 @@ impl SignalsDock {
         let t = theme::current(ui.ctx());
         let mut action = None;
         ui.horizontal(|ui| {
-            ui.label(RichText::new("Signals").family(semibold()).size(17.0));
+            ui.label(
+                RichText::new(crate::catalog::tr("Signals"))
+                    .family(semibold())
+                    .size(17.0),
+            );
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if ui.button("Close").clicked() {
+                if ui.button(crate::catalog::tr("Close")).clicked() {
                     self.open = false;
                 }
-                if ui.button("Refresh").clicked() {
+                if ui.button(crate::catalog::tr("Refresh")).clicked() {
                     self.last = None;
                 }
             });
@@ -117,7 +121,7 @@ impl SignalsDock {
                 (Tab::Rejected, "Rejected", self.failed.len(), Tone::Danger),
                 (Tab::Outgoing, "Sent", self.outgoing.len(), Tone::Neutral),
             ] {
-                let text = format!("{label} {n}");
+                let text = format!("{} {n}", crate::catalog::tr(label));
                 let r = ui.selectable_label(
                     self.tab == tab,
                     RichText::new(text).family(semibold()).color(
@@ -143,8 +147,14 @@ impl SignalsDock {
             .show(ui, |ui| match self.tab {
                 Tab::Incoming => {
                     if !self.pending.is_empty()
-                        && widgets::primary(ui, &format!("Apply all {} now", self.pending.len()))
-                            .clicked()
+                        && widgets::primary(
+                            ui,
+                            &crate::catalog::trf(
+                                "Apply all {count} now",
+                                &[("count", &self.pending.len())],
+                            ),
+                        )
+                        .clicked()
                     {
                         action = Some(SignalAction::DrainAll);
                     }
@@ -164,8 +174,10 @@ impl SignalsDock {
                             Some((ev.error.as_deref().unwrap_or("rejected"), Tone::Danger)),
                         );
                         if ui
-                            .button("Retry")
-                            .on_hover_text("Put it back into the inbox; then apply")
+                            .button(crate::catalog::tr("Retry"))
+                            .on_hover_text(crate::catalog::tr(
+                                "Put it back into the inbox; then apply",
+                            ))
                             .clicked()
                         {
                             action = Some(SignalAction::Retry(ev.id.clone()));
@@ -179,10 +191,14 @@ impl SignalsDock {
                 Tab::Outgoing => {
                     for (ev, state) in &self.outgoing {
                         let note = match state {
-                            EventState::Pending => {
-                                (format!("waiting at {}", ev.target), Tone::Accent)
-                            }
-                            EventState::Done => (format!("applied by {}", ev.target), Tone::Ok),
+                            EventState::Pending => (
+                                crate::catalog::trf("waiting at {app}", &[("app", &ev.target)]),
+                                Tone::Accent,
+                            ),
+                            EventState::Done => (
+                                crate::catalog::trf("applied by {app}", &[("app", &ev.target)]),
+                                Tone::Ok,
+                            ),
                             EventState::Failed => (
                                 format!(
                                     "rejected by {}: {}",
@@ -204,7 +220,7 @@ impl SignalsDock {
                 }
             });
         ui.separator();
-        ui.label(RichText::new("Wiring").family(semibold()));
+        ui.label(RichText::new(crate::catalog::tr("Wiring")).family(semibold()));
         for (kind, what) in consumes {
             ui.horizontal_wrapped(|ui| {
                 widgets::pill(ui, "in", Tone::Accent);

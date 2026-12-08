@@ -1,0 +1,68 @@
+# Deutsch (de) catalog for craft-biz-ui, the shared widgets and shells of the back-office crafts.
+# Columns, separated by a TAB:  context <TAB> English source text <TAB> translation
+#   context  usually empty. `{name}` placeholders must appear in both columns (in any order).
+#   escapes  \n  \t  \\  inside a column.
+# Same format as storytold/craft-i18n, so the file can move there unchanged.
+	Every action of this app, with a form	Jede Aktion dieser App, mit Formular
+	Events from and to the other craft apps	Ereignisse von und zu den anderen Craft-Apps
+	This app has no inbox tool.	Diese App hat kein Eingangs-Werkzeug.
+	Please confirm	Bitte bestätigen
+	Cancel	Abbrechen
+	Add here	Hier hinzufügen
+	Open	Öffnen
+	Move to	Verschieben nach
+	Command palette	Befehlspalette
+	< All commands	< Alle Befehle
+	Browse...	Durchsuchen...
+	clear	leeren
+	Send null: removes the value	Null senden: entfernt den Wert
+	Type to search commands...	Tippen, um Befehle zu suchen...
+	No command matches.	Kein Befehl passt.
+	Raw JSON	JSON (roh)
+	close	schließen
+	Ready	Bereit
+	Switch light / dark	Hell / dunkel umschalten
+	Zoom: Ctrl + mouse wheel, Ctrl +/-; click to reset	Zoom: Strg + Mausrad, Strg +/-; Klick setzt zurück
+	Signals	Signale
+	Close	Schließen
+	Refresh	Aktualisieren
+	Retry	Erneut versuchen
+	Put it back into the inbox; then apply	Zurück in den Eingang legen; danach anwenden
+	Wiring	Verdrahtung
+	Toggle Daylight Studio / Dark Cockpit Skin	Zwischen Daylight Studio und Dark Cockpit wechseln
+	Cycle DJCraft-inspired cockpit skin (also in LLM & Settings)	Nächster Cockpit-Skin im DJCraft-Stil (auch unter LLM & Einstellungen)
+	Cockpit Skin & Visuals (DJCraft Engine)	Cockpit-Skin & Darstellung (DJCraft Engine)
+	Choose a studio palette and card frame style. Daylight Studio keeps >= 7:1 contrast.	Wählen Sie eine Farbpalette und einen Kartenrahmen. Daylight Studio hält einen Kontrast von mindestens 7:1.
+	Card frame:	Kartenrahmen:
+	Backdrop (DJCraft underlay):	Hintergrund (DJCraft-Unterlage):
+	Backdrop intensity:	Stärke des Hintergrunds:
+	Animate backdrop	Hintergrund animieren
+	Animated backdrops repaint the central panel on a loop. Uncheck to freeze one still frame.	Animierte Hintergründe zeichnen den mittleren Bereich laufend neu. Abwählen hält ein Standbild fest.
+	Picking a palette also applies its recommended frame and backdrop.	Eine Palette übernimmt auch den empfohlenen Rahmen und Hintergrund.
+	Filter...	Filtern...
+	Clear	Leeren
+	Sort	Sortieren
+	Waiting	Wartend
+	Applied	Angewendet
+	Rejected	Abgelehnt
+	Sent	Gesendet
+	Command Palette - {app}	Befehlspalette - {app}
+	opened {path}	{path} geöffnet
+	settings not saved: {error}	Einstellungen nicht gespeichert: {error}
+	{label}: done	{label}: erledigt
+	Signals {waiting}/{rejected}!	Signale {waiting}/{rejected}!
+	Signals {waiting}	Signale {waiting}
+	Signals {waiting} / {rejected} !	Signale {waiting} / {rejected} !
+	Result: {title}	Ergebnis: {title}
+	No dedicated Functions section in {app} HELP.md.	Kein eigener Abschnitt Funktionen in HELP.md von {app}.
+	Version {version}	Version {version}
+	{column}: click to expand	{column}: zum Aufklappen klicken
+	Not allowed: {reason}	Nicht erlaubt: {reason}
+	Blocked: {reason}	Blockiert: {reason}
+	{field} is required	{field} ist erforderlich
+	{field}: whole number expected	{field}: ganze Zahl erwartet
+	{field}: number expected	{field}: Zahl erwartet
+	Apply all {count} now	Alle {count} jetzt anwenden
+	waiting at {app}	wartet bei {app}
+	applied by {app}	angewendet von {app}
+	Skin: {skin}	Skin: {skin}

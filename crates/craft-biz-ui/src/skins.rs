@@ -1224,16 +1224,20 @@ pub fn theme_toggle_button(ui: &mut egui::Ui, is_light: bool) -> bool {
             painter.circle_filled(center + egui::vec2(2.6, -1.8), 4.6, visuals.bg_fill);
         }
     }
-    resp.on_hover_text("Toggle Daylight Studio / Dark Cockpit Skin")
-        .clicked()
+    resp.on_hover_text(crate::catalog::tr(
+        "Toggle Daylight Studio / Dark Cockpit Skin",
+    ))
+    .clicked()
 }
 
 /// Compact toolbar skin cycler pill.
 pub fn skin_toolbar_controls(ui: &mut egui::Ui, state: &mut SkinState) {
-    let label = format!("Skin: {}", state.skin.short_label());
+    let label = crate::catalog::trf("Skin: {skin}", &[("skin", &state.skin.short_label())]);
     if ui
         .button(label)
-        .on_hover_text("Cycle DJCraft-inspired cockpit skin (also in LLM & Settings)")
+        .on_hover_text(crate::catalog::tr(
+            "Cycle DJCraft-inspired cockpit skin (also in LLM & Settings)",
+        ))
         .clicked()
     {
         let next = state.skin.next();
@@ -1249,13 +1253,15 @@ pub fn skin_settings_card(ui: &mut egui::Ui, state: &mut SkinState) {
     let palette = state.palette();
     skin_card(ui, &palette, |ui| {
         ui.label(
-            RichText::new("Cockpit Skin & Visuals (DJCraft Engine)")
-                .strong()
-                .size(15.0)
-                .color(palette.text_primary),
+            RichText::new(crate::catalog::tr(
+                "Cockpit Skin & Visuals (DJCraft Engine)",
+            ))
+            .strong()
+            .size(15.0)
+            .color(palette.text_primary),
         );
         ui.label(
-            RichText::new("Choose a studio palette and card frame style. Daylight Studio keeps >= 7:1 contrast.")
+            RichText::new(crate::catalog::tr("Choose a studio palette and card frame style. Daylight Studio keeps >= 7:1 contrast."))
                 .size(12.5)
                 .color(palette.text_secondary),
         );
@@ -1272,7 +1278,7 @@ pub fn skin_settings_card(ui: &mut egui::Ui, state: &mut SkinState) {
         ui.add_space(6.0);
         ui.horizontal_wrapped(|ui| {
             ui.label(
-                RichText::new("Card frame:")
+                RichText::new(crate::catalog::tr("Card frame:"))
                     .size(12.5)
                     .color(palette.text_secondary),
             );
@@ -1287,7 +1293,7 @@ pub fn skin_settings_card(ui: &mut egui::Ui, state: &mut SkinState) {
         ui.add_space(6.0);
         ui.horizontal_wrapped(|ui| {
             ui.label(
-                RichText::new("Backdrop (DJCraft underlay):")
+                RichText::new(crate::catalog::tr("Backdrop (DJCraft underlay):"))
                     .size(12.5)
                     .color(palette.text_secondary),
             );
@@ -1302,7 +1308,7 @@ pub fn skin_settings_card(ui: &mut egui::Ui, state: &mut SkinState) {
         ui.add_space(4.0);
         ui.horizontal(|ui| {
             let label = ui.label(
-                RichText::new("Backdrop intensity:")
+                RichText::new(crate::catalog::tr("Backdrop intensity:"))
                     .size(12.5)
                     .color(palette.text_secondary),
             );
@@ -1327,8 +1333,8 @@ pub fn skin_settings_card(ui: &mut egui::Ui, state: &mut SkinState) {
         ui.horizontal(|ui| {
             let mut animate = state.animate_backdrop;
             if ui
-                .checkbox(&mut animate, "Animate backdrop")
-                .on_hover_text("Animated backdrops repaint the central panel on a loop. Uncheck to freeze one still frame.")
+                .checkbox(&mut animate, crate::catalog::tr("Animate backdrop"))
+                .on_hover_text(crate::catalog::tr("Animated backdrops repaint the central panel on a loop. Uncheck to freeze one still frame."))
                 .changed()
             {
                 state.animate_backdrop = animate;
@@ -1336,9 +1342,11 @@ pub fn skin_settings_card(ui: &mut egui::Ui, state: &mut SkinState) {
             }
         });
         ui.label(
-            RichText::new("Picking a palette also applies its recommended frame and backdrop.")
-                .size(12.0)
-                .color(palette.text_secondary),
+            RichText::new(crate::catalog::tr(
+                "Picking a palette also applies its recommended frame and backdrop.",
+            ))
+            .size(12.0)
+            .color(palette.text_secondary),
         );
     });
 }
