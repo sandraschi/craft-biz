@@ -249,6 +249,13 @@ pub trait SuiteApp {
     fn select(&mut self, _key: &str) {}
     /// Tool used by `--smoke` (prints its result and exits).
     fn smoke_tool(&self) -> &'static str;
+    /// Window/taskbar icon as PNG bytes (e.g. `include_bytes!`). Default:
+    /// none, so apps without a checked-in icon keep the previous look.
+    /// Wired into the viewport by `Shell::run`; a bad asset must degrade
+    /// to no icon, never to a window that does not open.
+    fn icon_png(&self) -> Option<&'static [u8]> {
+        None
+    }
 
     // ---- menu bar (all optional) ----
 
@@ -1789,11 +1796,20 @@ impl<A: SuiteApp> Shell<A> {
     pub fn run(self, size: Option<(f32, f32)>) -> Result<(), String> {
         let title = self.app.name().to_string();
         let (w, h) = size.unwrap_or((1440.0, 900.0));
+        let mut viewport = egui::ViewportBuilder::default()
+            .with_inner_size([w, h])
+            .with_min_inner_size([980.0, 620.0])
+            .with_title(title.clone())
+            .with_app_id(self.app.id());
+        if let Some(icon) = self
+            .app
+            .icon_png()
+            .and_then(|png| eframe::icon_data::from_png_bytes(png).ok())
+        {
+            viewport = viewport.with_icon(icon);
+        }
         let options = eframe::NativeOptions {
-            viewport: egui::ViewportBuilder::default()
-                .with_inner_size([w, h])
-                .with_min_inner_size([980.0, 620.0])
-                .with_title(title.clone()),
+            viewport,
             ..Default::default()
         };
         eframe::run_native(&title, options, Box::new(move |_cc| Ok(Box::new(self))))
