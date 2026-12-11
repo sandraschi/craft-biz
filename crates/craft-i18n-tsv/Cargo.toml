@@ -1,0 +1,14 @@
+[package]
+name = "craft-i18n-tsv"
+description = "English-as-key TSV translation catalogs with fallback, plurals, placeholders and a pseudo locale."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+
+[dependencies]
+sys-locale = "0.3"
+
+[lints]
+workspace = true
