@@ -2,13 +2,10 @@
 
 ## Unreleased
 
-- New crate `craft-i18n-tsv`: the English-as-key TSV engine the fleet's Rust
-  apps had been copying (MagpieCraft, StudioCraft, DevCraft). `I18n::new`
-  parses `(locale, TSV)` pairs with fallback, CLDR plural forms, `{name}`
-  placeholders with RTL isolation, and a `check_all` audit; `init` installs
-  one set for the free functions `t`, `tc`, `tid`, `trn`, `system_lang`. An
-  app keeps its own catalogs and supplies them; nothing is read from disk at
-  runtime. Tests use `I18n` directly, so they do not depend on the global.
+- Removed `craft-i18n-tsv`. It existed for a day: the three fleet Rust apps that
+  had been copying the same engine now use `craft-i18n` (storytold/craft-libs),
+  which is the same row format with real CLDR plural rules, numbers and dates.
+  One implementation, upstream, instead of a local twin.
 - German for the shared kit. New `craft_biz_ui::catalog`: English-keyed `de.tsv`
   catalogs in the craft-i18n format, read without new dependencies (`Catalog::tr`,
   `trf` with `{name}` placeholders, `problems` for tests), and one process-wide
