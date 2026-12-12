@@ -1,0 +1,20 @@
+craft-biz
+Copyright (c) 2026 Sandra Schipal and the craft-biz contributors (sandraschi).
+Licensed under the MIT License or the Apache License, Version 2.0, at your option.
+
+craft-biz is the shared kernel of the sandraschi back-office craft apps: the
+crates craft-biz, craft-biz-ui, craft-host and craft-fonts. All four were written
+in this repository. No third-party source code is copied or vendored into it.
+
+It is an independent project. It is not affiliated with, sponsored by or endorsed
+by Storytold or the ArtCraft apps.
+
+craft-biz-ui depends on craft-i18n from https://github.com/storytold/craft-libs as
+a pinned git dependency. That code is fetched by Cargo at build time and is not
+part of this repository.
+
+The DejaVu Sans font is taken from the `dejavu` crate at build time and embedded
+in binaries that use craft-biz-ui or craft-fonts. The font is under the DejaVu
+Fonts licence (Bitstream Vera derivative).
+
+Licences of the direct dependencies are listed in ATTRIBUTION.md.

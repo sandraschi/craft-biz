@@ -116,3 +116,32 @@ Spec: `mcp-central-docs/standards/rust-artcraft/CRAFT_SKILLS_AND_CHAT_STANDARD.m
 ```powershell
 just check; just test; just fmt-check
 ```
+
+## Depend on a tagged version
+
+From another repo, pin the tag instead of a `../craft-biz` path, so the repo builds from a
+fresh clone:
+
+```toml
+craft-biz    = { git = "https://github.com/sandraschi/craft-biz", tag = "v0.2.0" }
+craft-biz-ui = { git = "https://github.com/sandraschi/craft-biz", tag = "v0.2.0" }
+```
+
+To work on craft-biz and an app side by side, keep the pinned lines in the app and add a patch
+in a config that is not committed with the app (for example `D:\Dev\repos\.cargo\config.toml`
+on the fleet machine):
+
+```toml
+[patch."https://github.com/sandraschi/craft-biz"]
+craft-biz    = { path = "craft-biz/crates/craft-biz" }
+craft-biz-ui = { path = "craft-biz/crates/craft-biz-ui" }
+```
+
+Verified at v0.2.0 (2026-12-12): `cargo test --workspace` 119 passed, 3 ignored; clippy
+`-D warnings` clean; `cargo fmt --check` clean. The test counts in the Status section above are
+from earlier dates.
+
+## Licence
+
+Dual-licensed under `MIT OR Apache-2.0`. See [LICENSE-MIT](./LICENSE-MIT),
+[LICENSE-APACHE](./LICENSE-APACHE), [NOTICE](./NOTICE) and [ATTRIBUTION.md](./ATTRIBUTION.md).
