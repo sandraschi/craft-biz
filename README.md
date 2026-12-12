@@ -127,15 +127,22 @@ craft-biz    = { git = "https://github.com/sandraschi/craft-biz", tag = "v0.2.0"
 craft-biz-ui = { git = "https://github.com/sandraschi/craft-biz", tag = "v0.2.0" }
 ```
 
-To work on craft-biz and an app side by side, keep the pinned lines in the app and add a patch
-in a config that is not committed with the app (for example `D:\Dev\repos\.cargo\config.toml`
-on the fleet machine):
+To try a local craft-biz change in an app before it is tagged, keep the pinned lines in the app
+and add a temporary patch in the app's own `.cargo/config.toml` (untracked). Paths there are
+relative to the folder that contains `.cargo`, so with the two repos side by side:
 
 ```toml
 [patch."https://github.com/sandraschi/craft-biz"]
-craft-biz    = { path = "craft-biz/crates/craft-biz" }
-craft-biz-ui = { path = "craft-biz/crates/craft-biz-ui" }
+craft-biz    = { path = "../craft-biz/crates/craft-biz" }
+craft-biz-ui = { path = "../craft-biz/crates/craft-biz-ui" }
 ```
+
+Checked on 2026-12-12 with a scratch crate. Two things to know:
+
+- While the patch is active Cargo rewrites the app's `Cargo.lock` to the local path. Do not
+  commit a lock file produced that way; remove the patch and let Cargo lock the tag again.
+- List only the crates the app uses. A patched crate that is not in the app's graph gives a
+  "patch was not used" warning, which is why one shared patch file for all repos is a bad idea.
 
 Verified at v0.2.0 (2026-12-12): `cargo test --workspace` 119 passed, 3 ignored; clippy
 `-D warnings` clean; `cargo fmt --check` clean. The test counts in the Status section above are
