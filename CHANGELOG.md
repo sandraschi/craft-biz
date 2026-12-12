@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- New crate `craft-fonts`: installs a system UI face, a DejaVu symbol fallback and
+  the machine's CJK faces (Japanese, Chinese, Korean, in that order) on an egui
+  context, CJK last in every chain so Latin never falls through to one. Ships a
+  `cjk_available()` probe so a picker can offer CJK locales only when a face
+  exists. `bundled_definitions()` gives the font set every machine can draw, for
+  tests. Two apps use it (MagpieCraft, StudioCraft); DevCraft gets the same faces
+  through `craft_biz_ui::theme::install_fonts`.
 - Removed `craft-i18n-tsv`. It existed for a day: the three fleet Rust apps that
   had been copying the same engine now use `craft-i18n` (storytold/craft-libs),
   which is the same row format with real CLDR plural rules, numbers and dates.
