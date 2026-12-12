@@ -9,7 +9,7 @@ repository.workspace = true
 
 [dependencies]
 egui.workspace = true
-dejavu = "2.37"
+dejavu.workspace = true
 
 [lints]
 workspace = true

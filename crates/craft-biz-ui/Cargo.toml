@@ -14,11 +14,13 @@ craft-biz = { path = "../craft-biz" }
 # not a sibling-checkout path, so apps that take craft-biz-ui from git resolve
 # it too. To work on egui_gantt locally, add a [patch] in your own checkout.
 # Optional: apps without a Gantt view build with default-features = false.
-egui_gantt = { git = "https://github.com/sandraschi/egui_gantt", optional = true }
+# Pinned to an exact rev (the one Cargo.lock already held on 2026-12-12) so an app
+# that pins a craft-biz tag gets the same Gantt code every time.
+egui_gantt = { git = "https://github.com/sandraschi/egui_gantt", rev = "3378bc67679b615a626839ee775a49fd5831b610", optional = true }
 # Monochrome emoji (stopwatch, gear, warning) and DejaVu Sans (arrows,
 # shapes): nav icons must draw where Segoe UI Symbol is missing.
 egui = { workspace = true, features = ["monochrome_emoji_fonts"] }
-dejavu = "2.37"
+dejavu.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 image.workspace = true

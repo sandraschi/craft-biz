@@ -2,6 +2,20 @@
 
 ## Unreleased
 
+## 0.2.0 - 2026-12-12
+
+First tagged version (`v0.2.0`). Everything below was on `main` untagged until now; 0.1.0 was
+never tagged.
+
+- `LICENSE-MIT`, `LICENSE-APACHE`, `NOTICE` and `ATTRIBUTION.md` added. `Cargo.toml` has said
+  `MIT OR Apache-2.0` since the first commit; the files were missing.
+- CI workflow (`.github/workflows/ci.yml`): fmt, clippy with `-D warnings`, tests, on Linux,
+  Windows and macOS.
+- `egui_gantt` is pinned to an exact rev, so a craft that pins this tag builds the same code
+  every time.
+- `dejavu` is taken from the workspace dependency table in both crates that use it.
+- README: how to depend on a tagged version from another repo.
+
 - `craft_biz_ui::catalog` now runs on `craft-i18n` (storytold/craft-libs, same rev as SMBCraft and StudioCraft), the fleet's one translation engine, instead of its own TSV reader. The API the crafts use (`Catalog::german`, `tr`, `trf`, `problems`, `has`, `set_german`) and the `de.tsv` files are unchanged; `Catalog::german` now takes a `&'static str`. ICU is pinned to 2.3 in the lock, as `CRAFT_I18N_STANDARD.md` describes.
 - New crate `craft-fonts`: installs a system UI face, a DejaVu symbol fallback and
   the machine's CJK faces (Japanese, Chinese, Korean, in that order) on an egui
