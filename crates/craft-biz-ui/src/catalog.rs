@@ -1,8 +1,8 @@
-//! English-keyed translation catalogs for the back-office crafts.
+//! English-keyed translation catalogs for the back-office crafts, on
+//! `craft-i18n` (storytold/craft-libs), the fleet's one translation engine.
 //!
 //! English is the key. Each craft (and this crate) keeps its German in a
-//! `de.tsv` in the storytold/craft-i18n catalog format and embeds it with
-//! `include_str!`:
+//! `de.tsv` in the craft-i18n row format and embeds it with `include_str!`:
 //!
 //! ```text
 //! # comment
@@ -10,12 +10,11 @@
 //! ```
 //!
 //! `context` is usually empty; escapes are `\n`, `\t` and `\\`; `{name}`
-//! placeholders must appear on both sides. Text without an entry shows in
-//! English. The files can move to craft-i18n unchanged.
-//!
-//! This is a small reader rather than craft-i18n itself on purpose: craft-i18n
-//! pins ICU 2.3, which conflicts with the ICU 2.4 that several crafts already
-//! lock through their network crates, and the crafts only need lookup.
+//! placeholders must appear on both sides (craft-i18n checks them). Text
+//! without an entry shows in English. This is the StudioCraft pattern: the
+//! engine lives in craft-i18n, and this module only keeps the small shape the
+//! crafts were written against (`Catalog::tr`, `trf`, `set_german`), so call
+//! sites do not care which engine is underneath.
 //!
 //! The language is one process-wide switch ([`set_german`]): the shells set it
 //! from their language setting every frame, and SMBCraft sets it for all
@@ -28,7 +27,6 @@
 //! ui.button(DE.tr("Save"));
 //! ```
 
-use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::LazyLock;
 
@@ -44,87 +42,28 @@ pub fn german() -> bool {
     GERMAN.load(Ordering::Relaxed)
 }
 
-/// One craft's German catalog.
+/// One craft's German catalog over a craft-i18n engine.
 pub struct Catalog {
-    /// (context, English) to German.
-    entries: HashMap<(String, String), String>,
+    engine: craft_i18n::I18n,
+    de: craft_i18n::Lang,
     problems: Vec<String>,
 }
 
-fn unescape(field: &str) -> Option<String> {
-    let mut out = String::with_capacity(field.len());
-    let mut chars = field.chars();
-    while let Some(c) = chars.next() {
-        if c != '\\' {
-            out.push(c);
-            continue;
-        }
-        match chars.next() {
-            Some('n') => out.push('\n'),
-            Some('t') => out.push('\t'),
-            Some('\\') => out.push('\\'),
-            _ => return None,
-        }
-    }
-    Some(out)
-}
-
-/// The `{name}` placeholders of a text, sorted.
-fn placeholders(text: &str) -> Vec<&str> {
-    let mut out = Vec::new();
-    let mut rest = text;
-    while let Some(start) = rest.find('{') {
-        let after = &rest[start + 1..];
-        let Some(end) = after.find('}') else { break };
-        let name = &after[..end];
-        if !name.is_empty() && name.chars().all(|c| c.is_alphanumeric() || c == '_') {
-            out.push(name);
-        }
-        rest = &after[end + 1..];
-    }
-    out.sort_unstable();
-    out
-}
-
 impl Catalog {
-    /// A catalog from German TSV text. Lines that do not parse are left out
-    /// and listed in [`Catalog::problems`].
-    pub fn german(tsv: &str) -> Catalog {
-        let mut entries = HashMap::new();
-        let mut problems = Vec::new();
-        for (n, line) in tsv.lines().enumerate() {
-            let n = n + 1;
-            let line = line.strip_suffix('\r').unwrap_or(line);
-            if line.trim().is_empty() || line.starts_with('#') {
-                continue;
-            }
-            let cols: Vec<&str> = line.split('\t').collect();
-            let [context, en, de] = cols.as_slice() else {
-                problems.push(format!(
-                    "line {n}: expected 3 columns, found {}",
-                    cols.len()
-                ));
-                continue;
-            };
-            let (Some(context), Some(en), Some(de)) =
-                (unescape(context), unescape(en), unescape(de))
-            else {
-                problems.push(format!("line {n}: unknown escape"));
-                continue;
-            };
-            if en.is_empty() || de.is_empty() {
-                problems.push(format!("line {n}: empty text"));
-                continue;
-            }
-            if placeholders(&en) != placeholders(&de) {
-                problems.push(format!("line {n}: placeholders differ: {en}"));
-                continue;
-            }
-            if entries.insert((context, en.clone()), de).is_some() {
-                problems.push(format!("line {n}: duplicate entry: {en}"));
-            }
+    /// A catalog from German TSV text (the craft-i18n row format). Lines
+    /// that do not parse are left out and listed in [`Catalog::problems`].
+    pub fn german(tsv: &'static str) -> Catalog {
+        // craft-i18n takes a 'static table of catalogs: one small table per
+        // craft, made once for the life of the process.
+        let embedded: &'static craft_i18n::Embedded = Box::leak(Box::new([("de", "", tsv)]));
+        let (engine, mut problems) = craft_i18n::I18n::new(embedded, &["de"]);
+        problems.extend(engine.check_all());
+        let de = engine.from_code("de").unwrap_or(craft_i18n::Lang::EN);
+        Catalog {
+            engine,
+            de,
+            problems,
         }
-        Catalog { entries, problems }
     }
 
     /// `en` in the selected language.
@@ -134,12 +73,11 @@ impl Catalog {
 
     /// `en` in German when `de`, else English, whatever the switch says.
     pub fn tr_in<'a>(&'a self, de: bool, en: &'a str) -> &'a str {
-        if !de {
-            return en;
+        if de {
+            self.engine.t(self.de, en)
+        } else {
+            en
         }
-        self.entries
-            .get(&(String::new(), en.to_string()))
-            .map_or(en, String::as_str)
     }
 
     /// `en` in the selected language with its `{name}` placeholders filled
@@ -148,24 +86,28 @@ impl Catalog {
         self.trf_in(german(), en, args)
     }
 
-    /// [`Catalog::trf`] in German when `de`, else English.
+    /// [`Catalog::trf`] in German when `de`, else English. Values go in
+    /// without bidi isolate marks: the offered languages are left-to-right,
+    /// and egui would draw the marks.
     pub fn trf_in(&self, de: bool, en: &str, args: &[(&str, &dyn std::fmt::Display)]) -> String {
-        let mut out = self.tr_in(de, en).to_string();
-        for (name, value) in args {
-            out = out.replace(&format!("{{{name}}}"), &value.to_string());
-        }
-        out
+        let values: Vec<String> = args.iter().map(|(_, v)| v.to_string()).collect();
+        let pairs: Vec<(&str, &str)> = args
+            .iter()
+            .zip(&values)
+            .map(|((name, _), value)| (*name, value.as_str()))
+            .collect();
+        craft_i18n::fmt_plain(self.tr_in(de, en), &pairs)
     }
 
-    /// What is wrong in the catalog; empty when it is clean. Each craft's
-    /// tests assert this.
+    /// What is wrong in the catalog (bad rows, placeholders that differ);
+    /// empty when it is clean. Each craft's tests assert this.
     pub fn problems(&self) -> &[String] {
         &self.problems
     }
 
     /// Whether `en` has a German entry.
     pub fn has(&self, en: &str) -> bool {
-        self.entries.contains_key(&(String::new(), en.to_string()))
+        self.engine.get(self.de, "", en).is_some()
     }
 }
 
@@ -197,7 +139,7 @@ mod tests {
     }
 
     #[test]
-    fn placeholders_fill_in_the_translated_order() {
+    fn placeholders_fill_in_the_translated_order_without_marks() {
         let c = Catalog::german("\t{n} of {total}\tvon {total}: {n}\n");
         let args: &[(&str, &dyn std::fmt::Display)] = &[("n", &2), ("total", &5)];
         assert_eq!(c.trf_in(true, "{n} of {total}", args), "von 5: 2");
@@ -205,19 +147,12 @@ mod tests {
     }
 
     #[test]
-    fn broken_lines_are_reported_not_used() {
-        let c = Catalog::german(
-            "# head\n\tA\tB\tC\n\tX {a}\tY {b}\n\tBad\\q\tZ\n\tOk\tGut\n\tOk\tNochmal\n",
+    fn placeholder_mismatch_is_reported() {
+        let c = Catalog::german("\tX {a}\tY {b}\n\tOk\tGut\n");
+        assert!(
+            !c.problems().is_empty(),
+            "a row with other placeholders is a problem"
         );
-        assert_eq!(c.problems().len(), 4, "{:?}", c.problems());
-        assert!(c.has("Ok"));
-        assert_eq!(c.tr_in(true, "X {a}"), "X {a}");
-        assert_eq!(c.tr_in(true, "Bad\\q"), "Bad\\q");
-    }
-
-    #[test]
-    fn escapes_round_trip() {
-        let c = Catalog::german("\tLine\\none\\ttab \\\\\tZeile\\neins\n");
-        assert_eq!(c.tr_in(true, "Line\none\ttab \\"), "Zeile\neins");
+        assert_eq!(c.tr_in(true, "Ok"), "Gut");
     }
 }

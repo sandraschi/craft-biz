@@ -8,6 +8,7 @@ authors.workspace = true
 repository.workspace = true
 
 [dependencies]
+craft-i18n.workspace = true
 craft-biz = { path = "../craft-biz" }
 # Standalone Gantt widget (github.com/sandraschi/egui_gantt). A git dependency,
 # not a sibling-checkout path, so apps that take craft-biz-ui from git resolve

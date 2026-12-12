@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- `craft_biz_ui::catalog` now runs on `craft-i18n` (storytold/craft-libs, same rev as SMBCraft and StudioCraft), the fleet's one translation engine, instead of its own TSV reader. The API the crafts use (`Catalog::german`, `tr`, `trf`, `problems`, `has`, `set_german`) and the `de.tsv` files are unchanged; `Catalog::german` now takes a `&'static str`. ICU is pinned to 2.3 in the lock, as `CRAFT_I18N_STANDARD.md` describes.
 - New crate `craft-fonts`: installs a system UI face, a DejaVu symbol fallback and
   the machine's CJK faces (Japanese, Chinese, Korean, in that order) on an egui
   context, CJK last in every chain so Latin never falls through to one. Ships a
