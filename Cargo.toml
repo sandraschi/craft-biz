@@ -1,5 +1,5 @@
 [workspace]
-members = ["crates/craft-biz", "crates/craft-biz-ui", "crates/craft-host"]
+members = ["crates/craft-biz", "crates/craft-biz-ui", "crates/craft-host", "crates/craft-fonts"]
 resolver = "2"
 
 [workspace.package]
@@ -16,6 +16,7 @@ chrono = { version = "0.4", default-features = false, features = ["std", "serde"
 uuid = { version = "1", features = ["v7", "serde"] }
 thiserror = "2"
 egui = "0.37"
+dejavu = "2.37"
 image = { version = "0.25", default-features = false, features = ["png"] }
 # craft-host only (the one crate in this workspace allowed to open sockets)
 axum = { version = "0.8", default-features = false, features = ["http1", "json", "query", "tokio"] }
