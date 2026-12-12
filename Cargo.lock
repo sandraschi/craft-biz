@@ -759,6 +759,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "craft-fonts"
+version = "0.1.0"
+dependencies = [
+ "dejavu",
+ "egui",
+]
+
+[[package]]
 name = "craft-host"
 version = "0.1.0"
 dependencies = [
