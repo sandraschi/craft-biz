@@ -2,6 +2,18 @@
 
 ## Unreleased
 
+- Help suite (`craft_biz_ui::help`) follows CRAFT_MENU_BAR_STANDARD 2B.1 to 2B.3 (2026-12-12):
+  `HELP.md` sections and documents are rendered as markdown (`egui_commonmark` 0.26, parser
+  only) in a 72-character reading column at 16 px, instead of raw monospace text. The Help
+  Center has its tabs down the left with full English and German labels, opens at about 75% by
+  80% of the main window (at least 760 by 520, never larger than the window), and every Help
+  dialog is movable, resizable and has a minimum size. A missing `HELP.md` section says so in
+  the warning colour instead of showing filler. The title uses a hyphen, not an em dash.
+  New: `help::HELP_SECTIONS` and `help::missing_sections(md)` for the apps' smoke tests.
+  Six headless tests, plus `help_screenshots` (ignored; needs a GPU, run with
+  `WGPU_BACKEND=vulkan`) for review pictures. Apps get the new Help on their next build; the
+  public API is unchanged apart from the two additions.
+
 ## 0.2.0 - 2026-12-12
 
 First tagged version (`v0.2.0`). Everything below was on `main` untagged until now; 0.1.0 was

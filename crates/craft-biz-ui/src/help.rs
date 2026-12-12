@@ -4,7 +4,27 @@
 
 use crate::theme::{self, semibold};
 use egui::{Context, RichText, Ui};
+use egui_commonmark::{CommonMarkCache, CommonMarkViewer};
 use std::path::PathBuf;
+
+/// The seven `HELP.md` sections every craft app has, by their standard heading
+/// (CRAFT_MENU_BAR_STANDARD 2B.1).
+pub const HELP_SECTIONS: [&str; 7] = [
+    "Get Started",
+    "Functions",
+    "Usage (GUI, CLI & MCP)",
+    "Tips & Tricks",
+    "Common Pitfalls & Safety",
+    "Planned Extensions",
+    "Other Crafts",
+];
+
+/// Body text size in the Help dialogs at 100% zoom (2B.2).
+const BODY_SIZE: f32 = 16.0;
+/// Reading column: about 72 characters of body text.
+const READING_WIDTH: f32 = 680.0;
+/// Width of the Help Center tab list.
+const TAB_WIDTH: f32 = 230.0;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Dialog {
@@ -161,6 +181,7 @@ pub struct HelpState {
     filter: String,
     doc: Option<(String, Result<String, String>)>,
     skill: Option<(String, Result<String, String>)>,
+    md: CommonMarkCache,
 }
 
 impl HelpState {
@@ -195,18 +216,61 @@ pub struct PrefsChange {
     pub zoom: Option<f32>,
 }
 
-fn window(title: &str) -> egui::Window<'static> {
+/// The id of a Help dialog window, from its title.
+pub(crate) fn window_id(title: &str) -> egui::Id {
+    egui::Id::unique(format!("craft_help_{title}"))
+}
+
+/// The seven `HELP.md` sections a craft app must have (CRAFT_MENU_BAR_STANDARD 2B.1) that
+/// `md` lacks, by their standard heading. For smoke tests.
+pub fn missing_sections(md: &str) -> Vec<&'static str> {
+    let s = parse_help_md(md);
+    let have = [
+        &s.get_started,
+        &s.functions,
+        &s.usage,
+        &s.tips_tricks,
+        &s.pitfalls_safety,
+        &s.planned_extensions,
+        &s.other_crafts,
+    ];
+    HELP_SECTIONS
+        .iter()
+        .zip(have)
+        .filter(|(_, body)| body.trim().is_empty())
+        .map(|(name, _)| *name)
+        .collect()
+}
+
+/// A Help dialog: movable and resizable, opened in the middle of the main window, with room
+/// around its content. `min` is the smallest size, shrunk to fit a small main window.
+fn window(ctx: &Context, title: &str, min: egui::Vec2) -> egui::Window<'static> {
+    let area = ctx.content_rect();
+    let room = (area.size() - egui::vec2(24.0, 64.0)).max(egui::vec2(240.0, 160.0));
     egui::Window::new(
         RichText::new(title.to_string())
             .family(semibold())
-            .size(16.0),
+            .size(17.0),
     )
-    .id(egui::Id::unique(format!("craft_help_{title}")))
+    .id(window_id(title))
     .collapsible(false)
     .resizable(true)
-    .default_width(620.0)
-    .default_height(480.0)
-    .anchor(egui::Align2::CENTER_CENTER, egui::vec2(0.0, -20.0))
+    .frame(egui::Frame::window(&ctx.style_of(ctx.theme())).inner_margin(16.0))
+    .pivot(egui::Align2::CENTER_CENTER)
+    .default_pos(area.center())
+    .min_size(min.min(room))
+    .default_size(min.min(room))
+    .constrain(true)
+}
+
+/// The Help Center opens at about 75% by 80% of the main window, never smaller than
+/// 760 by 520 unless the main window itself is smaller.
+fn help_center_size(ctx: &Context) -> egui::Vec2 {
+    let area = ctx.content_rect().size();
+    let room = (area - egui::vec2(24.0, 64.0)).max(egui::vec2(240.0, 160.0));
+    egui::vec2(area.x * 0.75, area.y * 0.8)
+        .max(egui::vec2(760.0, 520.0))
+        .min(room)
 }
 
 /// Draw the open dialog (if any). Esc closes it.
@@ -259,43 +323,55 @@ pub fn show_center(
     let mut open = true;
     match d {
         Dialog::Shortcuts => {
-            window(t("Tastenkürzel", "Keyboard Shortcuts"))
-                .open(&mut open)
-                .show(ctx, |ui| shortcuts_ui(ui, st, shortcuts, lang_de));
+            window(
+                ctx,
+                t("Tastenkürzel", "Keyboard Shortcuts"),
+                egui::vec2(560.0, 440.0),
+            )
+            .open(&mut open)
+            .show(ctx, |ui| shortcuts_ui(ui, st, shortcuts, lang_de));
         }
         Dialog::Docs => {
-            window(&format!(
-                "{} — {}",
-                info.name,
-                t("Hilfecenter", "Help Center")
-            ))
+            let size = help_center_size(ctx);
+            window(
+                ctx,
+                &format!("{} - {}", info.name, t("Hilfecenter", "Help Center")),
+                egui::vec2(760.0, 520.0),
+            )
+            .default_size(size)
             .open(&mut open)
-            .default_width(880.0)
-            .default_height(640.0)
             .show(ctx, |ui| {
-                help_center_ui(ui, st, info, docs, skills, help_md, lang_de)
+                help_center_ui(ui, st, docs, skills, help_md, lang_de)
             });
         }
         Dialog::Licenses => {
-            window(t("Lizenzen und Hinweise", "Licenses & Notices"))
-                .open(&mut open)
-                .show(ctx, |ui| licenses_ui(ui, st, info, lang_de));
+            window(
+                ctx,
+                t("Lizenzen und Hinweise", "Licenses & Notices"),
+                egui::vec2(640.0, 480.0),
+            )
+            .open(&mut open)
+            .show(ctx, |ui| licenses_ui(ui, st, info, lang_de));
         }
         Dialog::About => {
-            window(&format!("{} {}", t("Über", "About"), info.name))
-                .open(&mut open)
-                .resizable(false)
-                .default_width(460.0)
-                .show(ctx, |ui| about_ui(ui, info, lang_de));
+            window(
+                ctx,
+                &format!("{} {}", t("Über", "About"), info.name),
+                egui::vec2(480.0, 300.0),
+            )
+            .open(&mut open)
+            .show(ctx, |ui| about_ui(ui, info, lang_de));
         }
         Dialog::Preferences => {
-            window(t("Einstellungen", "Preferences"))
-                .open(&mut open)
-                .resizable(false)
-                .default_width(420.0)
-                .show(ctx, |ui| {
-                    change = prefs_ui(ui, lang_de, dark, zoom);
-                });
+            window(
+                ctx,
+                t("Einstellungen", "Preferences"),
+                egui::vec2(480.0, 220.0),
+            )
+            .open(&mut open)
+            .show(ctx, |ui| {
+                change = prefs_ui(ui, lang_de, dark, zoom);
+            });
         }
     }
     if !open {
@@ -342,7 +418,6 @@ fn shortcuts_ui(ui: &mut Ui, st: &mut HelpState, rows: &[ShortcutRow], de: bool)
 fn help_center_ui(
     ui: &mut Ui,
     st: &mut HelpState,
-    info: &AppInfo,
     docs: &[Doc],
     skills: &[Doc],
     help_md: Option<&str>,
@@ -357,7 +432,14 @@ fn help_center_ui(
             HelpTab::Functions,
             if de { "Funktionen" } else { "Functions" },
         ),
-        (HelpTab::Usage, if de { "Bedienung" } else { "Usage" }),
+        (
+            HelpTab::Usage,
+            if de {
+                "Bedienung (GUI, CLI & MCP)"
+            } else {
+                "Usage (GUI, CLI & MCP)"
+            },
+        ),
         (
             HelpTab::TipsTricks,
             if de {
@@ -369,20 +451,28 @@ fn help_center_ui(
         (
             HelpTab::PitfallsSafety,
             if de {
-                "Sicherheit"
+                "Häufige Fehler & Sicherheit"
             } else {
-                "Pitfalls & Safety"
+                "Common Pitfalls & Safety"
             },
         ),
         (
             HelpTab::PlannedExtensions,
-            if de { "Planung" } else { "Planned Extensions" },
+            if de {
+                "Geplante Erweiterungen"
+            } else {
+                "Planned Extensions"
+            },
         ),
     ];
     if !skills.is_empty() {
         tabs.push((
             HelpTab::Skills,
-            if de { "Skills" } else { "Bundled Skills" },
+            if de {
+                "Mitgelieferte Skills"
+            } else {
+                "Bundled Skills"
+            },
         ));
     }
     tabs.push((
@@ -392,125 +482,159 @@ fn help_center_ui(
     tabs.push((
         HelpTab::Docs,
         if de {
-            "Projektdateien"
+            "Projektdateien & Doku"
         } else {
             "Project Files & Docs"
         },
     ));
 
-    ui.horizontal_wrapped(|ui| {
-        for (tab, label) in tabs {
-            if ui.selectable_label(st.tab == tab, label).clicked() {
-                st.tab = tab;
-            }
-        }
-    });
-    ui.separator();
-
-    let sections = help_md.map(parse_help_md).unwrap_or_default();
-    match st.tab {
-        HelpTab::GetStarted => {
-            let fallback = format!(
-                "# Getting Started - {}\n\n\
-                 1. Use the left navigation rail to switch between workspace views.\n\
-                 2. Press Ctrl+K for the Command Palette or F1 for Keyboard Shortcuts.\n\
-                 3. Open Project Files & Docs to read embedded documentation.",
-                info.name
-            );
-            let body = if sections.get_started.is_empty() {
-                fallback
-            } else {
-                sections.get_started
-            };
-            section_text_ui(ui, "Get Started", &body, de);
-        }
-        HelpTab::Functions => {
-            let body = if sections.functions.is_empty() {
-                crate::catalog::trf(
-                    "No dedicated Functions section in {app} HELP.md.",
-                    &[("app", &info.name)],
+    // Tabs down the side, one per line, full labels (2B.2 rule 4).
+    let mut current_label = String::new();
+    egui::Panel::left("craft_help_tabs")
+        .resizable(false)
+        .exact_size(TAB_WIDTH)
+        .show(ui, |ui| {
+            ui.add_space(4.0);
+            ui.spacing_mut().item_spacing.y = 4.0;
+            for (tab, label) in &tabs {
+                let b = egui::Button::selectable(
+                    st.tab == *tab,
+                    RichText::new(*label).size(BODY_SIZE - 0.5),
                 )
-            } else {
-                sections.functions
-            };
-            section_text_ui(ui, "Functions", &body, de);
-        }
-        HelpTab::Usage => {
-            let body = if sections.usage.is_empty() {
-                format!(
-                    "# Usage - {}\n\n- Press Ctrl+K for the Command Palette.\n- Run with `--help` for CLI options.",
-                    info.name
-                )
-            } else {
-                sections.usage
-            };
-            section_text_ui(ui, "Usage (GUI, CLI & MCP)", &body, de);
-        }
-        HelpTab::TipsTricks => {
-            let body = if sections.tips_tricks.is_empty() {
-                "No Tips & Tricks section recorded yet.".to_string()
-            } else {
-                sections.tips_tricks
-            };
-            section_text_ui(ui, "Tips & Tricks", &body, de);
-        }
-        HelpTab::PitfallsSafety => {
-            let body = if sections.pitfalls_safety.is_empty() {
-                if info.safety.is_empty() {
-                    "No Common Pitfalls & Safety section recorded yet.".to_string()
-                } else {
-                    info.safety.clone()
+                .min_size(egui::vec2(ui.available_width(), 32.0));
+                if ui.add(b).clicked() {
+                    st.tab = *tab;
                 }
-            } else {
-                sections.pitfalls_safety
-            };
-            section_text_ui(ui, "Common Pitfalls & Safety", &body, de);
-        }
-        HelpTab::PlannedExtensions => {
-            let body = if sections.planned_extensions.is_empty() {
-                "Nothing planned right now.".to_string()
-            } else {
-                sections.planned_extensions
-            };
-            section_text_ui(ui, "Planned Extensions", &body, de);
-        }
-        HelpTab::OtherCrafts => {
-            let body = if sections.other_crafts.is_empty() {
-                "See Project Files & Docs for ecosystem references.".to_string()
-            } else {
-                sections.other_crafts
-            };
-            section_text_ui(ui, "Other Crafts", &body, de);
-        }
-        HelpTab::Skills => doc_list_ui(ui, &mut st.skill, skills, "craft_skills_list", de),
-        HelpTab::Docs => doc_list_ui(ui, &mut st.doc, docs, "craft_docs_list", de),
+            }
+        });
+    if let Some((_, l)) = tabs.iter().find(|(t, _)| *t == st.tab) {
+        current_label = (*l).to_string();
+    }
+    let sections = help_md.map(parse_help_md).unwrap_or_default();
+    egui::CentralPanel::default().show(ui, |ui| {
+        tab_content_ui(ui, st, sections, skills, docs, &current_label, de);
+    });
+}
+
+/// The content of the open Help Center tab.
+fn tab_content_ui(
+    ui: &mut Ui,
+    st: &mut HelpState,
+    sections: HelpSections,
+    skills: &[Doc],
+    docs: &[Doc],
+    label: &str,
+    de: bool,
+) {
+    let body = match st.tab {
+        HelpTab::GetStarted => Some(sections.get_started),
+        HelpTab::Functions => Some(sections.functions),
+        HelpTab::Usage => Some(sections.usage),
+        HelpTab::TipsTricks => Some(sections.tips_tricks),
+        HelpTab::PitfallsSafety => Some(sections.pitfalls_safety),
+        HelpTab::PlannedExtensions => Some(sections.planned_extensions),
+        HelpTab::OtherCrafts => Some(sections.other_crafts),
+        HelpTab::Skills | HelpTab::Docs => None,
+    };
+    match (st.tab, body) {
+        (_, Some(body)) => section_ui(ui, &mut st.md, label, &body, de),
+        (HelpTab::Skills, None) => doc_list_ui(
+            ui,
+            &mut st.skill,
+            &mut st.md,
+            skills,
+            "craft_skills_list",
+            de,
+        ),
+        (_, None) => doc_list_ui(ui, &mut st.doc, &mut st.md, docs, "craft_docs_list", de),
     }
 }
 
-fn section_text_ui(ui: &mut Ui, title: &str, text: &str, de: bool) {
+/// Body text a little larger than the app's, and room between blocks (2B.2 rules 2 and 6).
+/// Zoom still applies: these are egui points.
+fn reading_style(ui: &mut Ui) {
+    let style = ui.style_mut();
+    if let Some(f) = style.text_styles.get_mut(&egui::TextStyle::Body) {
+        f.size = f.size.max(BODY_SIZE);
+    }
+    if let Some(f) = style.text_styles.get_mut(&egui::TextStyle::Monospace) {
+        f.size = f.size.max(BODY_SIZE - 1.5);
+    }
+    style.spacing.item_spacing.y = style.spacing.item_spacing.y.max(8.0);
+}
+
+/// Markdown in a scrolling reading column of about 72 characters (2B.2 rules 1 and 3).
+fn markdown_pane(ui: &mut Ui, cache: &mut CommonMarkCache, salt: (&str, &str), text: &str) {
+    egui::ScrollArea::vertical()
+        .id_salt(salt)
+        .auto_shrink([false, false])
+        .show(ui, |ui| {
+            reading_style(ui);
+            let width = ui.available_width().min(READING_WIDTH);
+            ui.vertical(|ui| {
+                ui.set_max_width(width);
+                CommonMarkViewer::new().show(ui, cache, text);
+            });
+        });
+}
+
+/// A `HELP.md` section without its own `## ` heading line (the tab title shows it).
+fn without_heading(body: &str) -> &str {
+    match body.split_once('\n') {
+        Some((first, rest)) if first.starts_with("## ") => rest.trim_start_matches('\n'),
+        _ => body,
+    }
+}
+
+/// Title row with a Copy button on the right.
+fn title_row(ui: &mut Ui, title: &str, copy: Option<&str>, de: bool) {
     ui.horizontal(|ui| {
-        ui.label(RichText::new(title).family(semibold()));
-        if ui
-            .small_button(if de { "Kopieren" } else { "Copy" })
-            .clicked()
-        {
-            ui.ctx().copy_text(text.to_string());
+        ui.label(RichText::new(title).family(semibold()).size(20.0));
+        if let Some(text) = copy {
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if ui.button(if de { "Kopieren" } else { "Copy" }).clicked() {
+                    ui.ctx().copy_text(text.to_string());
+                }
+            });
         }
     });
+    ui.add_space(4.0);
     ui.separator();
-    egui::ScrollArea::vertical()
-        .id_salt(("craft_help_sec", title))
-        .show(ui, |ui| {
-            ui.add(
-                egui::Label::new(RichText::new(text).monospace().size(13.0))
-                    .wrap_mode(egui::TextWrapMode::Wrap),
-            );
-        });
+    ui.add_space(4.0);
+}
+
+/// One Help Center section from `HELP.md`; a missing section says so (2B.1, no filler).
+fn section_ui(ui: &mut Ui, cache: &mut CommonMarkCache, title: &str, body: &str, de: bool) {
+    let text = without_heading(body).trim();
+    if text.is_empty() {
+        title_row(ui, title, None, de);
+        let warn = theme::tone_colors(crate::Tone::Warn, ui.visuals().dark_mode).0;
+        ui.label(
+            RichText::new(if de {
+                format!("Die HELP.md dieser App hat noch keinen Abschnitt \u{201e}{title}\u{201c}.")
+            } else {
+                format!("This app's HELP.md has no {title} section yet.")
+            })
+            .color(warn)
+            .size(BODY_SIZE),
+        );
+        return;
+    }
+    title_row(ui, title, Some(text), de);
+    markdown_pane(ui, cache, ("craft_help_sec", title), text);
+}
+
+/// Markdown files are rendered; anything else is shown as plain monospace text.
+fn is_markdown(path: &std::path::Path) -> bool {
+    path.extension()
+        .and_then(|e| e.to_str())
+        .is_some_and(|e| e.eq_ignore_ascii_case("md") || e.eq_ignore_ascii_case("markdown"))
 }
 
 fn doc_list_ui(
     ui: &mut Ui,
     selected: &mut Option<(String, Result<String, String>)>,
+    cache: &mut CommonMarkCache,
     docs: &[Doc],
     salt: &str,
     de: bool,
@@ -529,14 +653,19 @@ fn doc_list_ui(
         return;
     }
     egui::Panel::left(salt)
-        .resizable(false)
-        .exact_size(220.0)
+        .resizable(true)
+        .default_size(220.0)
         .show(ui, |ui| {
+            ui.add_space(4.0);
             for d in docs {
                 let sel = selected.as_ref().is_some_and(|(t, _)| *t == d.title);
                 let ok = d.available();
                 let r = ui
-                    .add_enabled(ok, egui::Button::selectable(sel, d.title.as_str()))
+                    .add_enabled(
+                        ok,
+                        egui::Button::selectable(sel, d.title.as_str())
+                            .min_size(egui::vec2(ui.available_width(), 28.0)),
+                    )
                     .on_hover_text(d.path.display().to_string());
                 let r = if ok {
                     r
@@ -555,30 +684,30 @@ fn doc_list_ui(
     egui::CentralPanel::default().show(ui, |ui| match selected {
         None => {
             ui.label(if de {
-                "Links ein Dokument wählen."
+                "Links ein Dokument w\u{e4}hlen."
             } else {
                 "Choose a document on the left."
             });
         }
         Some((title, Ok(text))) => {
-            ui.horizontal(|ui| {
-                ui.label(RichText::new(title.as_str()).family(semibold()));
-                if ui
-                    .small_button(if de { "Kopieren" } else { "Copy" })
-                    .clicked()
-                {
-                    ui.ctx().copy_text(text.clone());
-                }
-            });
-            ui.separator();
-            egui::ScrollArea::both()
-                .id_salt(("craft_doc_text", salt))
-                .show(ui, |ui| {
-                    ui.add(
-                        egui::Label::new(RichText::new(text.as_str()).monospace().size(13.0))
-                            .wrap_mode(egui::TextWrapMode::Wrap),
-                    );
-                });
+            title_row(ui, title.as_str(), Some(text.as_str()), de);
+            let md = docs
+                .iter()
+                .find(|d| d.title == *title)
+                .is_none_or(|d| is_markdown(&d.path));
+            if md {
+                markdown_pane(ui, cache, ("craft_doc_text", salt), text.as_str());
+            } else {
+                egui::ScrollArea::both()
+                    .id_salt(("craft_doc_plain", salt))
+                    .auto_shrink([false, false])
+                    .show(ui, |ui| {
+                        ui.add(
+                            egui::Label::new(RichText::new(text.as_str()).monospace())
+                                .wrap_mode(egui::TextWrapMode::Extend),
+                        );
+                    });
+            }
         }
         Some((_, Err(e))) => {
             ui.colored_label(
@@ -784,4 +913,176 @@ fn prefs_ui(ui: &mut Ui, de: bool, dark: bool, zoom: f32) -> PrefsChange {
         .color(theme::current(ui.ctx()).text_weak),
     );
     c
+}
+
+/// Help suite checks for CRAFT_MENU_BAR_STANDARD 2B.1 and 2B.2.
+#[cfg(test)]
+mod help_suite_tests {
+    use super::*;
+    use egui_kittest::kittest::Queryable;
+    use egui_kittest::Harness;
+
+    const FULL: &str = "# Demo help\n\n\
+## Get Started\n\n### First steps\n\nRun the app in **demo** mode.\n\n\
+## Functions\n\nThings it does.\n\n\
+## Usage (GUI, CLI & MCP)\n\nUse it.\n\n\
+## Tips & Tricks\n\nTips.\n\n\
+## Common Pitfalls & Safety\n\nCare.\n\n\
+## Planned Extensions\n\nNothing planned right now (as of 2026-12-12).\n\n\
+## Other Crafts\n\n| Craft | Flow |\n|---|---|\n| WikiCraft | notes |\n";
+
+    fn harness(md: &'static str, tab: HelpTab, size: [f32; 2]) -> Harness<'static, HelpState> {
+        let mut st = HelpState::default();
+        st.open_tab(tab);
+        let info = AppInfo {
+            name: "Demo".into(),
+            version: "1.0.0".into(),
+            ..Default::default()
+        };
+        let mut fonts_ready = false;
+        Harness::builder().with_size(size).build_ui_state(
+            move |ui, st: &mut HelpState| {
+                let ctx = ui.ctx().clone();
+                if !fonts_ready {
+                    theme::install_fonts(&ctx);
+                    theme::apply(&ctx, false);
+                    fonts_ready = true;
+                    return;
+                }
+                show_center(&ctx, st, &info, &[], &[], &[], Some(md), false, false, 1.0);
+            },
+            st,
+        )
+    }
+
+    fn settled(mut h: Harness<'static, HelpState>) -> Harness<'static, HelpState> {
+        h.run_steps(6);
+        h
+    }
+
+    #[test]
+    fn help_text_is_rendered_markdown_not_raw() {
+        let h = settled(harness(FULL, HelpTab::GetStarted, [1300.0, 900.0]));
+        assert!(
+            h.query_by_label_contains("###").is_none(),
+            "a heading marker is shown raw"
+        );
+        assert!(
+            h.query_by_label_contains("**").is_none(),
+            "an emphasis marker is shown raw"
+        );
+        assert!(h.query_by_label_contains("First steps").is_some());
+    }
+
+    #[test]
+    fn help_center_tabs_are_a_list_down_the_side() {
+        let h = settled(harness(FULL, HelpTab::GetStarted, [1300.0, 900.0]));
+        let rects: Vec<egui::Rect> = [
+            "Functions",
+            "Tips & Tricks",
+            "Common Pitfalls & Safety",
+            "Planned Extensions",
+        ]
+        .iter()
+        .map(|l| h.get_by_label(l).rect())
+        .collect();
+        for w in rects.windows(2) {
+            assert!(
+                (w[0].left() - w[1].left()).abs() < 2.0,
+                "tabs not in one column: {rects:?}"
+            );
+            assert!(
+                w[1].top() > w[0].bottom() - 1.0,
+                "tabs not stacked: {rects:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn help_center_opens_large_and_fits_a_small_window() {
+        let h = settled(harness(FULL, HelpTab::GetStarted, [1300.0, 900.0]));
+        let r = h
+            .ctx
+            .memory(|m| m.area_rect(window_id("Demo - Help Center")))
+            .expect("help center window");
+        assert!(r.width() >= 900.0, "too narrow at 1300 px: {r:?}");
+        assert!(r.height() >= 600.0, "too short at 900 px: {r:?}");
+
+        let h = settled(harness(FULL, HelpTab::GetStarted, [800.0, 600.0]));
+        let r = h
+            .ctx
+            .memory(|m| m.area_rect(window_id("Demo - Help Center")))
+            .expect("help center window");
+        assert!(
+            r.width() <= 800.0 && r.height() <= 600.0,
+            "does not fit: {r:?}"
+        );
+    }
+
+    #[test]
+    fn the_title_uses_a_plain_hyphen() {
+        let h = settled(harness(FULL, HelpTab::GetStarted, [1300.0, 900.0]));
+        assert!(h.query_by_label("Demo - Help Center").is_some());
+    }
+
+    #[test]
+    fn a_missing_section_says_so_instead_of_filler() {
+        let md = "## Get Started\n\n1. Open it.\n";
+        let h = settled(harness(md, HelpTab::TipsTricks, [1300.0, 900.0]));
+        assert!(
+            h.query_by_label_contains("has no Tips & Tricks section")
+                .is_some(),
+            "missing section not reported"
+        );
+    }
+
+    /// Review pictures of the Help Center (2B.3). Needs a GPU, so it is opt-in:
+    /// `cargo test -p craft-biz-ui --lib help_screenshots -- --ignored`; PNGs land in
+    /// `target/help-screenshots/`.
+    #[test]
+    #[ignore]
+    fn help_screenshots() {
+        let dir =
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/help-screenshots");
+        std::fs::create_dir_all(&dir).unwrap();
+        for (name, tab, size) in [
+            ("get-started-1280x800", HelpTab::GetStarted, [1280.0, 800.0]),
+            (
+                "other-crafts-1920x1080",
+                HelpTab::OtherCrafts,
+                [1920.0, 1080.0],
+            ),
+            (
+                "missing-section-1280x800",
+                HelpTab::TipsTricks,
+                [1280.0, 800.0],
+            ),
+        ] {
+            let md = if name.starts_with("missing") {
+                "## Get Started\n\nHi.\n"
+            } else {
+                FULL
+            };
+            let mut h = settled(harness(md, tab, size));
+            h.run_steps(2);
+            let img = h.render().unwrap();
+            img.save(dir.join(format!("{name}.png"))).unwrap();
+        }
+    }
+
+    #[test]
+    fn missing_sections_lists_what_help_md_lacks() {
+        assert!(missing_sections(FULL).is_empty());
+        let gaps = missing_sections("## Get Started\n\nHi.\n\n## Functions\n\nF.\n");
+        assert_eq!(
+            gaps,
+            vec![
+                "Usage (GUI, CLI & MCP)",
+                "Tips & Tricks",
+                "Common Pitfalls & Safety",
+                "Planned Extensions",
+                "Other Crafts"
+            ]
+        );
+    }
 }
