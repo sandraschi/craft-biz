@@ -129,15 +129,20 @@ pub fn parse_help_md(md: &str) -> HelpSections {
         if trimmed.is_empty() {
             return;
         }
-        match sec {
-            Some("get_started") => out.get_started = trimmed.to_string(),
-            Some("functions") => out.functions = trimmed.to_string(),
-            Some("usage") => out.usage = trimmed.to_string(),
-            Some("tips") => out.tips_tricks = trimmed.to_string(),
-            Some("pitfalls") => out.pitfalls_safety = trimmed.to_string(),
-            Some("planned") => out.planned_extensions = trimmed.to_string(),
-            Some("other") => out.other_crafts = trimmed.to_string(),
-            _ => {}
+        let slot = match sec {
+            Some("get_started") => &mut out.get_started,
+            Some("functions") => &mut out.functions,
+            Some("usage") => &mut out.usage,
+            Some("tips") => &mut out.tips_tricks,
+            Some("pitfalls") => &mut out.pitfalls_safety,
+            Some("planned") => &mut out.planned_extensions,
+            Some("other") => &mut out.other_crafts,
+            _ => return,
+        };
+        // The first section for a tab wins: the standard sections come first, and a
+        // later heading that happens to match (an old "## What Is X?") must not replace it.
+        if slot.is_empty() {
+            *slot = trimmed.to_string();
         }
     };
 
@@ -1035,6 +1040,17 @@ mod help_suite_tests {
                 .is_some(),
             "missing section not reported"
         );
+    }
+
+    #[test]
+    fn a_later_heading_for_a_filled_tab_does_not_replace_it() {
+        // Older guides keep an intro such as "## What Is X?" below the standard
+        // sections; it must not overwrite the real Get Started.
+        let md = "## Get Started\n\n1. Open it.\n\n## Reference\n\nOld notes.\n\n\
+                  ## What Is Demo?\n\nAn intro.\n";
+        let s = parse_help_md(md);
+        assert!(s.get_started.contains("1. Open it."), "{}", s.get_started);
+        assert!(!s.get_started.contains("An intro."), "{}", s.get_started);
     }
 
     /// Review pictures of the Help Center (2B.3). Needs a GPU, so it is opt-in:
