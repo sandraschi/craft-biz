@@ -151,7 +151,10 @@ pub fn parse_help_md(md: &str) -> HelpSections {
             flush(current, &buf, &mut out);
             buf.clear();
             let h = heading.to_lowercase();
-            current = if h.contains("get started") || h.contains("what ") {
+            // Leading numbering ("2. ") does not count; "what" only opens an intro heading
+            // ("What is X?"), not one that merely contains the word.
+            let bare = h.trim_start_matches(|c: char| c.is_ascii_digit() || c == '.' || c == ' ');
+            current = if h.contains("get started") || bare.starts_with("what ") {
                 Some("get_started")
             } else if h.contains("function") {
                 Some("functions")
@@ -1051,6 +1054,21 @@ mod help_suite_tests {
         let s = parse_help_md(md);
         assert!(s.get_started.contains("1. Open it."), "{}", s.get_started);
         assert!(!s.get_started.contains("An intro."), "{}", s.get_started);
+    }
+
+    #[test]
+    fn what_inside_a_heading_does_not_make_it_get_started() {
+        // "## 2. Functions (what each part does)" is the Functions section.
+        let md = "## 1. Get Started (5 steps)\n\n1. Open it.\n\n\
+                  ## 2. Functions (what each part does)\n\n- Draws.\n\n\
+                  ## 3. What is this?\n\nAn intro.\n";
+        let s = parse_help_md(md);
+        assert!(
+            s.functions.contains("- Draws."),
+            "functions: {}",
+            s.functions
+        );
+        assert!(s.get_started.contains("1. Open it."), "{}", s.get_started);
     }
 
     /// Review pictures of the Help Center (2B.3). Needs a GPU, so it is opt-in:
