@@ -123,8 +123,8 @@ From another repo, pin the tag instead of a `../craft-biz` path, so the repo bui
 fresh clone:
 
 ```toml
-craft-biz    = { git = "https://github.com/sandraschi/craft-biz", tag = "v0.2.0" }
-craft-biz-ui = { git = "https://github.com/sandraschi/craft-biz", tag = "v0.2.0" }
+craft-biz    = { git = "https://github.com/sandraschi/craft-biz", tag = "v0.3.0" }
+craft-biz-ui = { git = "https://github.com/sandraschi/craft-biz", tag = "v0.3.0" }
 ```
 
 To try a local craft-biz change in an app before it is tagged, keep the pinned lines in the app

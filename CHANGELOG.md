@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 0.3.0 - 2026-12-13
+
 - GmbH capital follows GesRAEG 2023 (2026-12-13): `FULL_SUBSCRIBED_CENTS` is now EUR 10,000
   and `FULL_MIN_PAID_CENTS` EUR 5,000 (were 35,000 / 17,500, the pre-2024 floor). New
   `LEGACY_FULL_SUBSCRIBED_CENTS` (35,000) and `gmbh_reform_date()` (2024-01-01).
