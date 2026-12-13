@@ -15,10 +15,21 @@ use std::path::{Path, PathBuf};
 pub const SCHEMA_VERSION: u32 = 1;
 pub const BANK_ACCOUNT: u32 = 2800;
 pub const CAPITAL_ACCOUNT: u32 = 9000;
-pub const FULL_SUBSCRIBED_CENTS: i64 = 3_500_000;
-pub const FULL_MIN_PAID_CENTS: i64 = 1_750_000;
+/// GmbH minimum Stammkapital since 1 January 2024 (GesRAEG 2023): EUR 10,000.
+pub const FULL_SUBSCRIBED_CENTS: i64 = 1_000_000;
+/// At least EUR 5,000 of it paid in cash at founding (and at least half).
+pub const FULL_MIN_PAID_CENTS: i64 = 500_000;
+/// GmbH minimum Stammkapital until 31 December 2023. Still the ceiling for an existing
+/// gruendungsprivilegierte GmbH founded before 2024.
+pub const LEGACY_FULL_SUBSCRIBED_CENTS: i64 = 3_500_000;
 pub const PRIVILEGED_SUBSCRIBED_CENTS: i64 = 1_000_000;
 pub const PRIVILEGED_MIN_PAID_CENTS: i64 = 500_000;
+
+/// First day of the GesRAEG 2023 capital rules. No new gruendungsprivilegierte GmbH can be
+/// founded on or after this day.
+pub fn gmbh_reform_date() -> NaiveDate {
+    NaiveDate::from_ymd_opt(2024, 1, 1).unwrap_or(NaiveDate::MIN)
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -30,9 +41,12 @@ pub enum Vendor {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum CapitalMode {
-    /// Stammkapital EUR 35,000, at least EUR 17,500 paid in.
+    /// Stammkapital at least EUR 10,000, at least EUR 5,000 and at least half paid in
+    /// (EUR 35,000 / 17,500 before 2024; existing companies above the new floor stay valid).
     Full,
-    /// GmbHG section 10b: at least EUR 10,000 raised, at least EUR 5,000 paid in, for ten years.
+    /// Former GmbHG section 10b: at least EUR 10,000 raised, at least EUR 5,000 paid in, for ten
+    /// years. Only for an existing GmbH founded before 1 January 2024; it cannot be chosen for a
+    /// new founding.
     Privileged,
     /// FlexKapG: at least EUR 10,000 subscribed, at least EUR 5,000 paid in, as the permanent minimum.
     Flex,
@@ -349,7 +363,7 @@ pub fn validate(d: &Dossier) -> Result<()> {
     validate_uid(&d.company.uid)?;
     validate_iban(&d.bank.iban)?;
     require_text(&d.bank.name, "bank name", 120)?;
-    check_capital(&d.company.legal_form, &d.capital)?;
+    check_capital(&d.company.legal_form, &d.capital, d.company.founding_date)?;
     if d.people.is_empty() {
         return Err(BizError::Invalid(
             "the dossier needs at least one person".into(),
@@ -589,9 +603,9 @@ pub fn sandrasteve_demo() -> Dossier {
             phone: "+43 1 0000000".into(),
         },
         capital: Capital {
-            mode: CapitalMode::Privileged,
-            subscribed_cents: PRIVILEGED_SUBSCRIBED_CENTS,
-            paid_in_cents: PRIVILEGED_MIN_PAID_CENTS,
+            mode: CapitalMode::Full,
+            subscribed_cents: FULL_SUBSCRIBED_CENTS,
+            paid_in_cents: FULL_MIN_PAID_CENTS,
         },
         bank: Bank {
             iban: "AT611904300234573201".into(),
@@ -709,8 +723,13 @@ fn team_members(d: &Dossier) -> Vec<&Person> {
     members
 }
 
-fn check_capital(legal_form: &str, c: &Capital) -> Result<()> {
+fn check_capital(legal_form: &str, c: &Capital, founding_date: NaiveDate) -> Result<()> {
     let form = legal_kind(legal_form)?;
+    if c.mode == CapitalMode::Privileged && founding_date >= gmbh_reform_date() {
+        return Err(BizError::Invalid(
+            "a gruendungsprivilegierte GmbH can no longer be founded (abolished on 1 January 2024); a new GmbH needs at least 10000 euro Stammkapital with at least 5000 paid in".into(),
+        ));
+    }
     let half = c
         .subscribed_cents
         .checked_div(2)
@@ -725,7 +744,7 @@ fn check_capital(legal_form: &str, c: &Capital) -> Result<()> {
         }
         (LegalKind::Gmbh, CapitalMode::Privileged) => {
             c.subscribed_cents >= PRIVILEGED_SUBSCRIBED_CENTS
-                && c.subscribed_cents < FULL_SUBSCRIBED_CENTS
+                && c.subscribed_cents < LEGACY_FULL_SUBSCRIBED_CENTS
                 && c.paid_in_cents >= PRIVILEGED_MIN_PAID_CENTS
                 && c.paid_in_cents >= half
                 && fits
@@ -741,7 +760,7 @@ fn check_capital(legal_form: &str, c: &Capital) -> Result<()> {
         Ok(())
     } else {
         Err(BizError::Invalid(
-            "capital does not match the legal form: GmbH is full (at least 35000 euro, at least half paid) or privileged (at least 10000 and below 35000, at least half and 5000 paid, for ten years); FlexKapG is flex (at least 10000 subscribed, at least 5000 paid)".into(),
+            "capital does not match the legal form: GmbH is full (at least 10000 euro, at least half and 5000 paid) or, for a GmbH founded before 2024, privileged (at least 10000 and below 35000, at least half and 5000 paid, for ten years); FlexKapG is flex (at least 10000 subscribed, at least 5000 paid)".into(),
         ))
     }
 }
@@ -1284,9 +1303,14 @@ mod tests {
     #[test]
     fn privilege_runs_ten_years_and_a_live_company_must_be_read_first() {
         let demo = sandrasteve_demo();
+        assert_eq!(opening(&demo).unwrap().privilege_ends, None);
+        let mut legacy = demo.clone();
+        legacy.company.founding_date = date(2023, 6, 1);
+        legacy.capital.mode = CapitalMode::Privileged;
+        validate(&legacy).unwrap();
         assert_eq!(
-            opening(&demo).unwrap().privilege_ends,
-            Some(date(2036, 11, 16))
+            opening(&legacy).unwrap().privilege_ends,
+            Some(date(2033, 6, 1))
         );
         let template = startup_template();
         let dir = std::env::temp_dir().join(format!("craft-biz-template-{}", std::process::id()));
@@ -1304,6 +1328,30 @@ mod tests {
     }
 
     #[test]
+    fn gmbh_floor_since_2024_and_no_new_privileged_founding() {
+        let mut d = sandrasteve_demo();
+        assert_eq!(d.capital.mode, CapitalMode::Full);
+        assert_eq!(d.capital.subscribed_cents, 1_000_000);
+        assert_eq!(d.capital.paid_in_cents, 500_000);
+        validate(&d).unwrap();
+
+        d.capital.subscribed_cents = 999_999;
+        assert!(validate(&d).is_err());
+        d.capital.subscribed_cents = 1_000_000;
+        d.capital.paid_in_cents = 499_999;
+        assert!(validate(&d).is_err());
+        d.capital.paid_in_cents = 500_000;
+
+        d.capital.mode = CapitalMode::Privileged;
+        let err = validate(&d).unwrap_err().to_string();
+        assert!(err.contains("no longer be founded"), "{err}");
+        d.company.founding_date = date(2023, 12, 31);
+        validate(&d).unwrap();
+        d.company.founding_date = date(2024, 1, 1);
+        assert!(validate(&d).is_err());
+    }
+
+    #[test]
     fn sandrasteve_validates_and_balances() {
         let d = sandrasteve_demo();
         validate(&d).unwrap();
@@ -1311,7 +1359,7 @@ mod tests {
         let debit: i64 = open.lines.iter().map(|l| l.debit_cents).sum();
         let credit: i64 = open.lines.iter().map(|l| l.credit_cents).sum();
         assert_eq!(debit, credit);
-        assert_eq!(debit, PRIVILEGED_MIN_PAID_CENTS);
+        assert_eq!(debit, FULL_MIN_PAID_CENTS);
         assert_eq!(open.outstanding_cents, 500_000);
         assert_eq!(open.lines[0].account, 2800);
         assert_eq!(open.lines[1].account, 9000);

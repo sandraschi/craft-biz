@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+- GmbH capital follows GesRAEG 2023 (2026-12-13): `FULL_SUBSCRIBED_CENTS` is now EUR 10,000
+  and `FULL_MIN_PAID_CENTS` EUR 5,000 (were 35,000 / 17,500, the pre-2024 floor). New
+  `LEGACY_FULL_SUBSCRIBED_CENTS` (35,000) and `gmbh_reform_date()` (2024-01-01).
+  `CapitalMode::Privileged` is only accepted for a GmbH founded before 2024; validation of a
+  newer dossier in that mode fails with a message saying the privilege was abolished. The
+  sandrasteve demo is now a normal GmbH with the same EUR 10,000 / 5,000. The founding advice
+  text says the same. Behaviour change for apps: a saved dossier with a 2024+ founding date
+  in privileged mode no longer validates.
 - Stable automation ids (`craft_biz_ui::a11y`, 2026-12-13): `response.automation_id("app.thing")`
   sets the AccessKit author id, which UI Automation reports as `AutomationId` (proven on a
   running DevCraft window). The menu bar now carries ids by itself: titles `menu.N` or the

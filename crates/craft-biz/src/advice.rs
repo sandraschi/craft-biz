@@ -20,7 +20,7 @@ const SECTIONS: &[Section] = &[
     Section {
         id: "rechtsform",
         title: "Welche Hülle",
-        body: "Einzelunternehmen: Sie haften mit dem Privatvermögen. Dafür gibt es kein Stammkapital. Dieses Dossier bildet eine Kapitalgesellschaft ab.\n\nGmbH: Stammkapital mindestens 35.000 Euro. Eingezahlt werden mindestens die Hälfte und mindestens 17.500 Euro. Mehr Kapital ist zulässig. Die Einzahlungsquote setzt der Notar in den Gesellschaftsvertrag.\n\nGründungsprivilegierung nach GmbHG Paragraph 10b: Sie bringen vorerst mindestens 10.000 Euro auf, davon mindestens 5.000 Euro in bar. Das Privileg dauert zehn Jahre ab der Eintragung. Danach ist auf das gesetzliche Stammkapital aufzustocken. Die Gewinnausschüttung ist während des Privilegs beschränkt.\n\nFlexKapG, auch FlexCo, seit 1. Jänner 2024: Mindeststammkapital 10.000 Euro und Mindesteinzahlung 5.000 Euro. Das ist eine dauerhafte Regel, kein Zehn-Jahres-Privileg. Sie passt, wenn später Unternehmenswert-Anteile für Mitarbeiter im Vertrag stehen sollen. Der Gründungsakt bleibt ein Notariatsakt.\n\nDeutschland kennt die UG (haftungsbeschränkt). Österreich kennt sie nicht. Eine österreichische Gründung hier ist GmbH, gründungsprivilegierte GmbH oder FlexKapG.",
+        body: "Einzelunternehmen: Sie haften mit dem Privatvermögen. Dafür gibt es kein Stammkapital. Dieses Dossier bildet eine Kapitalgesellschaft ab.\n\nGmbH: Stammkapital mindestens 10.000 Euro, seit 1. Jänner 2024 (vorher 35.000 Euro). Eingezahlt werden mindestens die Hälfte, also mindestens 5.000 Euro in bar. Mehr Kapital ist zulässig. Die Einzahlungsquote setzt der Notar in den Gesellschaftsvertrag.\n\nGründungsprivilegierung: Seit 1. Jänner 2024 kann keine gründungsprivilegierte GmbH mehr gegründet werden. Mit dem niedrigeren Stammkapital ist sie überflüssig. Eine bestehende privilegierte GmbH, gegründet vor 2024, behält ihre Regeln. Ob sie das Privileg aufhebt oder aufstockt, klären Notar und Steuerberatung.\n\nFlexKapG, auch FlexCo, seit 1. Jänner 2024: Mindeststammkapital 10.000 Euro und Mindesteinzahlung 5.000 Euro. Das ist eine dauerhafte Regel, kein Zehn-Jahres-Privileg. Sie passt, wenn später Unternehmenswert-Anteile für Mitarbeiter im Vertrag stehen sollen. Der Gründungsakt bleibt ein Notariatsakt.\n\nDeutschland kennt die UG (haftungsbeschränkt). Österreich kennt sie nicht. Eine österreichische Gründung hier ist GmbH oder FlexKapG.",
     },
     Section {
         id: "sitz",
@@ -82,8 +82,9 @@ mod tests {
         let text = markdown();
         assert!(text.contains("FlexKapG"));
         assert!(text.contains("Gründungsprivilegierung"));
-        assert!(text.contains("35.000 Euro"));
-        assert!(text.contains("10.000 Euro"));
+        assert!(text.contains("10.000 Euro, seit 1. Jänner 2024"));
+        assert!(text.contains("5.000 Euro in bar"));
+        assert!(!text.contains("17.500"));
         assert!(text.contains("Österreich kennt sie nicht"));
         assert!(text.contains("Handelsgericht Wien"));
         assert!(text.contains("ELDA"));
