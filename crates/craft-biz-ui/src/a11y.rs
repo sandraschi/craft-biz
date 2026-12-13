@@ -165,6 +165,24 @@ mod tests {
     }
 
     #[test]
+    fn status_bar_buttons_carry_ids() {
+        let mut h = Harness::new_ui(|ui| {
+            crate::theme::install_fonts(ui.ctx());
+            let _ = crate::shell::status_bar(ui, None, 1.0, true, "v0");
+        });
+        h.run();
+        assert_eq!(
+            author_id_of(&h, "Light").as_deref(),
+            Some("shell.theme_toggle")
+        );
+        assert_eq!(
+            author_id_of(&h, "100%").as_deref(),
+            Some("shell.zoom_reset")
+        );
+        assert_unique_sibling_ids(&h);
+    }
+
+    #[test]
     fn menu_bar_titles_and_items_get_ids() {
         let menus = vec![
             Menu::new("File", vec![Item::action("Quit", "shell.Quit")]).id("file"),

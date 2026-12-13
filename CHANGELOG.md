@@ -8,6 +8,8 @@
   new `Menu::id("file")`, items `run.<tool>`, `form.<tool>`, `action.<id>`, `view.<n>`,
   unique among siblings. Invalid ids are ignored; the call does nothing with AccessKit off.
   `Menu` gained a public field `id`. Five tests, including the opened menu in the tree.
+  The shell's own controls carry ids too: nav items `nav.<view>`, `shell.actions`,
+  `shell.signals`, `shell.theme_toggle`, `shell.zoom_reset`.
 - Help suite (`craft_biz_ui::help`) follows CRAFT_MENU_BAR_STANDARD 2B.1 to 2B.3 (2026-12-12):
   `HELP.md` sections and documents are rendered as markdown (`egui_commonmark` 0.26, parser
   only) in a 72-character reading column at 16 px, instead of raw monospace text. The Help

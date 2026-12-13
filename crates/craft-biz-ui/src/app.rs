@@ -14,6 +14,7 @@
 //! Commands go in the middle). Help holds the five dialogs: Command Palette,
 //! Keyboard Shortcuts, Project Files & Docs, Licenses & Notices, About.
 
+use crate::a11y::AutomationId;
 use crate::help::{self, AppInfo, Dialog, Doc, HelpState, HelpTab, ShortcutRow};
 use crate::menu::{self, Item, Menu, Picked};
 use crate::palette::{self, Palette};
@@ -1275,6 +1276,7 @@ impl<A: SuiteApp> Shell<A> {
                                 } else {
                                     "Switch view"
                                 })
+                                .automation_id(&format!("nav.{}", nav_target(n, i)))
                                 .clicked()
                             {
                                 self.view = nav_target(n, i);
@@ -1305,7 +1307,10 @@ impl<A: SuiteApp> Shell<A> {
                     } else {
                         RichText::new(text)
                     };
-                    if ui.selectable_label(active, rt).clicked() {
+                    let nav_resp = ui
+                        .selectable_label(active, rt)
+                        .automation_id(&format!("nav.{}", nav_target(n, i)));
+                    if nav_resp.clicked() {
                         self.view = nav_target(n, i);
                     }
                 }
@@ -1316,6 +1321,7 @@ impl<A: SuiteApp> Shell<A> {
                 if ui
                     .button(if lang_de { "Aktionen" } else { "Actions" })
                     .on_hover_text(crate::catalog::tr("Every action of this app, with a form"))
+                    .automation_id("shell.actions")
                     .clicked()
                 {
                     open_palette = true;
@@ -1346,6 +1352,7 @@ impl<A: SuiteApp> Shell<A> {
                     .on_hover_text(crate::catalog::tr(
                         "Events from and to the other craft apps",
                     ))
+                    .automation_id("shell.signals")
                     .clicked()
                 {
                     toggle_dock = true;

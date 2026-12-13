@@ -1,6 +1,7 @@
 //! App frame shared by every suite window: settings, wheel zoom, toasts,
 //! top bar, navigation rail, status bar, screenshots.
 
+use crate::a11y::AutomationId;
 use crate::theme::{self, semibold, Tone};
 use crate::widgets;
 use egui::{Context, CornerRadius, FontFamily, Key, Modifiers, RichText, Sense, Stroke, Ui};
@@ -444,6 +445,7 @@ pub fn status_bar(
             if ui
                 .button(if dark { "Light" } else { "Dark" })
                 .on_hover_text(crate::catalog::tr("Switch light / dark"))
+                .automation_id("shell.theme_toggle")
                 .clicked()
             {
                 out.toggle_theme = true;
@@ -453,6 +455,7 @@ pub fn status_bar(
                 .on_hover_text(crate::catalog::tr(
                     "Zoom: Ctrl + mouse wheel, Ctrl +/-; click to reset",
                 ))
+                .automation_id("shell.zoom_reset")
                 .clicked()
             {
                 out.reset_zoom = true;
