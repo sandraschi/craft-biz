@@ -931,7 +931,8 @@ mod help_suite_tests {
 ## Planned Extensions\n\nNothing planned right now (as of 2026-12-12).\n\n\
 ## Other Crafts\n\n| Craft | Flow |\n|---|---|\n| WikiCraft | notes |\n";
 
-    fn harness(md: &'static str, tab: HelpTab, size: [f32; 2]) -> Harness<'static, HelpState> {
+    fn harness(md: &str, tab: HelpTab, size: [f32; 2]) -> Harness<'static, HelpState> {
+        let md = md.to_string();
         let mut st = HelpState::default();
         st.open_tab(tab);
         let info = AppInfo {
@@ -949,7 +950,7 @@ mod help_suite_tests {
                     fonts_ready = true;
                     return;
                 }
-                show_center(&ctx, st, &info, &[], &[], &[], Some(md), false, false, 1.0);
+                show_center(&ctx, st, &info, &[], &[], &[], Some(&md), false, false, 1.0);
             },
             st,
         )
@@ -1038,13 +1039,34 @@ mod help_suite_tests {
 
     /// Review pictures of the Help Center (2B.3). Needs a GPU, so it is opt-in:
     /// `cargo test -p craft-biz-ui --lib help_screenshots -- --ignored`; PNGs land in
-    /// `target/help-screenshots/`.
+    /// `target/help-screenshots/`. With `CRAFT_HELP_MD` set to an app's `HELP.md`, it draws
+    /// every tab of that file instead (for reviewing an app's help text).
     #[test]
     #[ignore]
     fn help_screenshots() {
         let dir =
             std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/help-screenshots");
         std::fs::create_dir_all(&dir).unwrap();
+        if let Ok(path) = std::env::var("CRAFT_HELP_MD") {
+            let md = std::fs::read_to_string(&path).unwrap();
+            let tabs = [
+                HelpTab::GetStarted,
+                HelpTab::Functions,
+                HelpTab::Usage,
+                HelpTab::TipsTricks,
+                HelpTab::PitfallsSafety,
+                HelpTab::PlannedExtensions,
+                HelpTab::OtherCrafts,
+            ];
+            for (i, tab) in tabs.into_iter().enumerate() {
+                let mut h = settled(harness(&md, tab, [1280.0, 800.0]));
+                h.run_steps(2);
+                let img = h.render().unwrap();
+                img.save(dir.join(format!("app-tab-{}.png", i + 1)))
+                    .unwrap();
+            }
+            return;
+        }
         for (name, tab, size) in [
             ("get-started-1280x800", HelpTab::GetStarted, [1280.0, 800.0]),
             (

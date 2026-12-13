@@ -13,6 +13,8 @@
   Six headless tests, plus `help_screenshots` (ignored; needs a GPU, run with
   `WGPU_BACKEND=vulkan`) for review pictures. Apps get the new Help on their next build; the
   public API is unchanged apart from the two additions.
+- `help_screenshots` renders any app's help: set `CRAFT_HELP_MD` to its `HELP.md` and get one
+  PNG per Help Center tab (used to review the 2026-12-13 help sweep).
 
 ## 0.2.0 - 2026-12-12
 
