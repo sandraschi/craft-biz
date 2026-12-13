@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- Stable automation ids (`craft_biz_ui::a11y`, 2026-12-13): `response.automation_id("app.thing")`
+  sets the AccessKit author id, which UI Automation reports as `AutomationId` (proven on a
+  running DevCraft window). The menu bar now carries ids by itself: titles `menu.N` or the
+  new `Menu::id("file")`, items `run.<tool>`, `form.<tool>`, `action.<id>`, `view.<n>`,
+  unique among siblings. Invalid ids are ignored; the call does nothing with AccessKit off.
+  `Menu` gained a public field `id`. Five tests, including the opened menu in the tree.
 - Help suite (`craft_biz_ui::help`) follows CRAFT_MENU_BAR_STANDARD 2B.1 to 2B.3 (2026-12-12):
   `HELP.md` sections and documents are rendered as markdown (`egui_commonmark` 0.26, parser
   only) in a 72-character reading column at 16 px, instead of raw monospace text. The Help

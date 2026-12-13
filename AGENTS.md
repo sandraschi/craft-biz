@@ -12,6 +12,9 @@ Shared library for the back-office craft apps. Read
 - Widgets return events; the app turns them into `Command`s. No business logic in the kit.
 - egui 0.37: `Id::unique` (not `Id::new`); named font families need `theme::install_fonts` before the first drawn frame (tests too).
 - UI behaviour is tested headless with egui_kittest (real frames, simulated pointer and keys).
+- Controls that demos, tests or screen readers must find get a stable id: `.automation_id("app.thing")`
+  from `a11y::AutomationId` (lowercase, digits, `_`, `.`; unique among siblings). An id is a
+  public contract, so renaming one needs the same care as renaming a command.
 
 ## Rules
 

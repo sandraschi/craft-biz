@@ -6,6 +6,7 @@
 //! Menu items never change data themselves: they resolve to a [`Picked`]
 //! that the shell turns into a tool call, a form, a view switch or an action.
 
+use crate::a11y::AutomationId;
 use egui::{Context, FontFamily, FontId, Key, KeyboardShortcut, Modifiers, Ui};
 use serde_json::Value;
 
@@ -126,6 +127,8 @@ impl Item {
 pub struct Menu {
     pub title: String,
     pub items: Vec<Item>,
+    /// Stable automation id of the title (see [`crate::a11y`]); `menu.N` when unset.
+    pub id: Option<String>,
 }
 
 impl Menu {
@@ -133,7 +136,13 @@ impl Menu {
         Menu {
             title: title.into(),
             items,
+            id: None,
         }
+    }
+    /// Set the automation id of the title, e.g. `file`. Language independent.
+    pub fn id(mut self, id: &str) -> Menu {
+        self.id = Some(id.to_string());
+        self
     }
 }
 
@@ -151,12 +160,18 @@ pub fn bar(ui: &mut Ui, menus: &[Menu]) -> Option<Picked> {
     let mut picked = None;
     egui::MenuBar::new().ui(ui, |ui| {
         let mut titles = Vec::with_capacity(menus.len());
-        for m in menus {
+        let mut used_titles = Vec::new();
+        for (i, m) in menus.iter().enumerate() {
             let r = ui.menu_button(m.title.as_str(), |ui| {
                 ui.set_min_width(260.0);
                 items_ui(ui, &m.items, &mut picked);
             });
-            titles.push(r.response);
+            let base = match &m.id {
+                Some(id) => crate::a11y::sanitize(id),
+                None => format!("menu.{i}"),
+            };
+            let id = crate::a11y::unique(&base, &mut used_titles);
+            titles.push(r.response.automation_id(&id));
         }
         switch_on_hover(ui.ctx(), &titles);
     });
@@ -178,8 +193,23 @@ pub fn switch_on_hover(ctx: &Context, titles: &[egui::Response]) {
     }
 }
 
+/// Language-independent id of an item, from what it does. `None` for separators.
+fn item_id(it: &Item, index: usize) -> Option<String> {
+    let raw = match &it.kind {
+        Kind::Run { tool, .. } => format!("run.{tool}"),
+        Kind::Form { tool, .. } => format!("form.{tool}"),
+        Kind::Action(id) => format!("action.{id}"),
+        Kind::View(v) => format!("view.{v}"),
+        Kind::Submenu(_) => format!("submenu.{index}"),
+        Kind::Separator => return None,
+    };
+    Some(crate::a11y::sanitize(&raw))
+}
+
 fn items_ui(ui: &mut Ui, items: &[Item], picked: &mut Option<Picked>) {
-    for it in items {
+    let mut used_ids = Vec::new();
+    for (index, it) in items.iter().enumerate() {
+        let auto_id = item_id(it, index).map(|base| crate::a11y::unique(&base, &mut used_ids));
         match &it.kind {
             Kind::Separator => {
                 ui.separator();
@@ -191,6 +221,9 @@ fn items_ui(ui: &mut Ui, items: &[Item], picked: &mut Option<Picked>) {
                         items_ui(ui, children, picked);
                     })
                 });
+                if let Some(id) = &auto_id {
+                    r.inner.response.automation_id(id);
+                }
                 if let Some(h) = &it.hint {
                     r.response.on_hover_text(h);
                 }
@@ -209,6 +242,9 @@ fn items_ui(ui: &mut Ui, items: &[Item], picked: &mut Option<Picked>) {
                     b = b.selected(c);
                 }
                 let mut r = ui.add_enabled(it.enabled, b);
+                if let Some(id) = &auto_id {
+                    r = r.automation_id(id);
+                }
                 if let Some(h) = &it.hint {
                     r = if it.enabled {
                         r.on_hover_text(h)

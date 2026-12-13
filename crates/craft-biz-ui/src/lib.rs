@@ -7,6 +7,7 @@
 //! - [`palette`]: Ctrl+K command palette with forms generated from MCP tool schemas.
 //! - [`signals`]: bus dock (waiting, applied, rejected, sent) with drain and retry.
 //! - [`coverage`]: test helper proving every MCP tool has a place in the window.
+//! - [`a11y`]: stable automation ids so UI Automation and test drivers find controls without their text.
 //! - [`menu`]: Craft Menu Bar Standard bar, shortcuts, smoke parity, tofu guard.
 //! - [`bookend`]: the same File / Edit / View / Window / Help bar for a window that does not use the shell.
 //! - [`help`]: Help suite dialogs (shortcuts, docs, licenses, about, preferences).
@@ -16,6 +17,7 @@
 //! - [`i18n`]: 7-locale Craft UI chrome dictionary (`en/de/fr/es/ja/ko/zh`) + selector widget.
 #![deny(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
+pub mod a11y;
 pub mod app;
 pub mod bookend;
 pub mod catalog;
