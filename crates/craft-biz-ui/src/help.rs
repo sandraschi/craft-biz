@@ -123,39 +123,45 @@ pub fn parse_help_md(md: &str) -> HelpSections {
     let mut out = HelpSections::default();
     let mut current: Option<&'static str> = None;
     let mut buf = String::new();
+    // A "What is X?" intro fills Get Started only when there is no Get Started heading.
+    let mut intro = String::new();
 
-    let flush = |sec: Option<&'static str>, text: &str, out: &mut HelpSections| {
-        let trimmed = text.trim();
-        if trimmed.is_empty() {
-            return;
-        }
-        let slot = match sec {
-            Some("get_started") => &mut out.get_started,
-            Some("functions") => &mut out.functions,
-            Some("usage") => &mut out.usage,
-            Some("tips") => &mut out.tips_tricks,
-            Some("pitfalls") => &mut out.pitfalls_safety,
-            Some("planned") => &mut out.planned_extensions,
-            Some("other") => &mut out.other_crafts,
-            _ => return,
+    let flush =
+        |sec: Option<&'static str>, text: &str, out: &mut HelpSections, intro: &mut String| {
+            let trimmed = text.trim();
+            if trimmed.is_empty() {
+                return;
+            }
+            let slot = match sec {
+                Some("intro") => intro,
+                Some("get_started") => &mut out.get_started,
+                Some("functions") => &mut out.functions,
+                Some("usage") => &mut out.usage,
+                Some("tips") => &mut out.tips_tricks,
+                Some("pitfalls") => &mut out.pitfalls_safety,
+                Some("planned") => &mut out.planned_extensions,
+                Some("other") => &mut out.other_crafts,
+                _ => return,
+            };
+            // The first section for a tab wins: the standard sections come first, and a
+            // later heading that happens to match (an old "## What Is X?") must not replace it.
+            if slot.is_empty() {
+                *slot = trimmed.to_string();
+            }
         };
-        // The first section for a tab wins: the standard sections come first, and a
-        // later heading that happens to match (an old "## What Is X?") must not replace it.
-        if slot.is_empty() {
-            *slot = trimmed.to_string();
-        }
-    };
 
     for line in md.lines() {
         if let Some(heading) = line.strip_prefix("## ") {
-            flush(current, &buf, &mut out);
+            flush(current, &buf, &mut out, &mut intro);
             buf.clear();
             let h = heading.to_lowercase();
             // Leading numbering ("2. ") does not count; "what" only opens an intro heading
             // ("What is X?"), not one that merely contains the word.
             let bare = h.trim_start_matches(|c: char| c.is_ascii_digit() || c == '.' || c == ' ');
-            current = if h.contains("get started") || bare.starts_with("what ") {
+            current = if h.contains("get started") {
                 Some("get_started")
+            } else if bare.starts_with("what ") {
+                Some("intro")
             } else if h.contains("function") {
                 Some("functions")
             } else if h.contains("usage") {
@@ -178,7 +184,10 @@ pub fn parse_help_md(md: &str) -> HelpSections {
             buf.push('\n');
         }
     }
-    flush(current, &buf, &mut out);
+    flush(current, &buf, &mut out, &mut intro);
+    if out.get_started.is_empty() {
+        out.get_started = intro;
+    }
     out
 }
 
@@ -1069,6 +1078,19 @@ mod help_suite_tests {
             s.functions
         );
         assert!(s.get_started.contains("1. Open it."), "{}", s.get_started);
+    }
+
+    #[test]
+    fn a_get_started_heading_beats_an_earlier_what_is_intro() {
+        // CelCraft and TravelCraft open with "## 1. What X Is & Does", then
+        // "## 2. Get Started (5-Step First-Run Tour)". The steps belong in the tab.
+        let md = "## 1. What Demo Is & Does\n\nAn intro.\n\n\
+                  ## 2. Get Started (5-Step First-Run Tour)\n\n1. Open it.\n";
+        let s = parse_help_md(md);
+        assert!(s.get_started.contains("1. Open it."), "{}", s.get_started);
+        // Without a Get Started heading the intro still fills the tab.
+        let s = parse_help_md("## What is Demo?\n\nAn intro.\n");
+        assert!(s.get_started.contains("An intro."), "{}", s.get_started);
     }
 
     /// Review pictures of the Help Center (2B.3). Needs a GPU, so it is opt-in:
