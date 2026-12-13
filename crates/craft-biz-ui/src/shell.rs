@@ -316,6 +316,7 @@ pub fn nav_item(
     let t = theme::current(ui.ctx());
     let w = ui.available_width();
     let (rect, resp) = ui.allocate_exact_size(egui::vec2(w, 34.0), Sense::click());
+    resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::Tab, true, selected, label));
     let mut truncated = false;
     if ui.is_rect_visible(rect) {
         let bg = if selected {

@@ -11,6 +11,7 @@
 #![forbid(unsafe_code)]
 #![deny(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
+use crate::a11y::AutomationId;
 use egui::{
     self, Color32, CornerRadius, Frame, Margin, RichText, Shadow, Stroke, StrokeKind, Visuals,
 };
@@ -1224,10 +1225,11 @@ pub fn theme_toggle_button(ui: &mut egui::Ui, is_light: bool) -> bool {
             painter.circle_filled(center + egui::vec2(2.6, -1.8), 4.6, visuals.bg_fill);
         }
     }
-    resp.on_hover_text(crate::catalog::tr(
-        "Toggle Daylight Studio / Dark Cockpit Skin",
-    ))
-    .clicked()
+    resp.automation_id("shell.skin_daylight")
+        .on_hover_text(crate::catalog::tr(
+            "Toggle Daylight Studio / Dark Cockpit Skin",
+        ))
+        .clicked()
 }
 
 /// Compact toolbar skin cycler pill.
@@ -1238,6 +1240,7 @@ pub fn skin_toolbar_controls(ui: &mut egui::Ui, state: &mut SkinState) {
         .on_hover_text(crate::catalog::tr(
             "Cycle DJCraft-inspired cockpit skin (also in LLM & Settings)",
         ))
+        .automation_id("shell.skin_cycle")
         .clicked()
     {
         let next = state.skin.next();

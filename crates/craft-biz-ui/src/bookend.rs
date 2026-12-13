@@ -348,13 +348,13 @@ pub fn menus(spec: &Spec<'_>) -> Vec<Menu> {
     ];
 
     let mut out = vec![
-        Menu::new(t("Datei", "File"), file),
-        Menu::new(t("Bearbeiten", "Edit"), edit),
-        Menu::new(t("Ansicht", "View"), view),
+        Menu::new(t("Datei", "File"), file).id("file"),
+        Menu::new(t("Bearbeiten", "Edit"), edit).id("edit"),
+        Menu::new(t("Ansicht", "View"), view).id("view"),
     ];
     out.extend(spec.middle.clone());
-    out.push(Menu::new(t("Fenster", "Window"), window));
-    out.push(Menu::new(t("Hilfe", "Help"), help));
+    out.push(Menu::new(t("Fenster", "Window"), window).id("window"));
+    out.push(Menu::new(t("Hilfe", "Help"), help).id("help"));
     out
 }
 

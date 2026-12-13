@@ -10,6 +10,9 @@
   `Menu` gained a public field `id`. Five tests, including the opened menu in the tree.
   The shell's own controls carry ids too: nav items `nav.<view>`, `shell.actions`,
   `shell.signals`, `shell.theme_toggle`, `shell.zoom_reset`.
+  Also `shell.commands`, `shell.search`, `shell.skin_cycle`, `shell.skin_daylight`, and the
+  standard menus `file`, `edit`, `view`, `window`, `help`. The nav rail items now announce
+  their label and selected state to assistive technology (they were unlabelled custom paint).
 - Help suite (`craft_biz_ui::help`) follows CRAFT_MENU_BAR_STANDARD 2B.1 to 2B.3 (2026-12-12):
   `HELP.md` sections and documents are rendered as markdown (`egui_commonmark` 0.26, parser
   only) in a 72-character reading column at 16 px, instead of raw monospace text. The Help

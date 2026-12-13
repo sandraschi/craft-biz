@@ -802,13 +802,13 @@ impl<A: SuiteApp> Shell<A> {
         ]);
 
         let mut menus = vec![
-            Menu::new(t("Datei", "File"), file),
-            Menu::new(t("Bearbeiten", "Edit"), edit),
-            Menu::new(t("Ansicht", "View"), view),
+            Menu::new(t("Datei", "File"), file).id("file"),
+            Menu::new(t("Bearbeiten", "Edit"), edit).id("edit"),
+            Menu::new(t("Ansicht", "View"), view).id("view"),
         ];
         menus.extend(am.middle);
-        menus.push(Menu::new(t("Fenster", "Window"), window));
-        menus.push(Menu::new(t("Hilfe", "Help"), help));
+        menus.push(Menu::new(t("Fenster", "Window"), window).id("window"));
+        menus.push(Menu::new(t("Hilfe", "Help"), help).id("help"));
         menus
     }
 
@@ -1393,7 +1393,8 @@ impl<A: SuiteApp> Shell<A> {
                                 egui::TextEdit::singleline(&mut search)
                                     .hint_text(if lang_de { "Suchen..." } else { "Search..." })
                                     .desired_width(280.0),
-                            );
+                            )
+                            .automation_id("shell.search");
                         },
                         |ui| {
                             let sig_text = if rejected > 0 {
@@ -1422,6 +1423,7 @@ impl<A: SuiteApp> Shell<A> {
                                 .on_hover_text(crate::catalog::tr(
                                     "Events from and to the other craft apps",
                                 ))
+                                .automation_id("shell.signals")
                                 .clicked()
                             {
                                 toggle_dock = true;
@@ -1435,6 +1437,7 @@ impl<A: SuiteApp> Shell<A> {
                                 .on_hover_text(crate::catalog::tr(
                                     "Every action of this app, with a form",
                                 ))
+                                .automation_id("shell.commands")
                                 .clicked()
                             {
                                 open_palette = true;
@@ -1516,6 +1519,7 @@ impl<A: SuiteApp> Shell<A> {
                                 nav_target(n, i) == self.view,
                                 n.badge,
                             )
+                            .automation_id(&format!("nav.{}", nav_target(n, i)))
                             .clicked()
                             {
                                 self.view = nav_target(n, i);
