@@ -9,6 +9,7 @@
 pub mod advice;
 pub mod at;
 pub mod bus;
+pub mod companies;
 pub mod company;
 pub mod confine;
 pub mod deadline;
