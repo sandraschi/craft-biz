@@ -501,6 +501,36 @@ impl SkinState {
         self.save();
     }
 
+    /// View > Interface Theme entries: every skin, the current one checked.
+    /// Hand them to `AppMenus::theme`; route the ids back through
+    /// [`SkinState::apply_menu_action`].
+    pub fn menu_items(&self) -> Vec<crate::menu::Item> {
+        SkinId::ALL
+            .iter()
+            .map(|&skin| {
+                crate::menu::Item::action(skin.label(), &format!("skin.{skin:?}"))
+                    .checked(self.skin == skin)
+            })
+            .collect()
+    }
+
+    /// Applies a menu id from [`SkinState::menu_items`]. False when the id is
+    /// not a skin id, so the caller can try its other handlers.
+    pub fn apply_menu_action(&mut self, id: &str) -> bool {
+        let Some(name) = id.strip_prefix("skin.") else {
+            return false;
+        };
+        let Some(skin) = SkinId::ALL
+            .iter()
+            .copied()
+            .find(|skin| format!("{skin:?}") == name)
+        else {
+            return false;
+        };
+        self.select(skin);
+        true
+    }
+
     pub fn toggle_daylight(&mut self) {
         if self.skin.is_light() {
             // Back to dark: Archive Paper pairs with its night version,
@@ -1363,6 +1393,19 @@ mod tests {
     use super::*;
     use crate::theme::contrast;
 
+    #[test]
+    fn skin_menu_lists_every_skin_and_applies_its_own_ids() {
+        let mut state = SkinState::default();
+        let items = state.menu_items();
+        assert_eq!(items.len(), SkinId::ALL.len());
+        assert!(!state.apply_menu_action("auto"));
+        assert!(!state.apply_menu_action("skin.NoSuchSkin"));
+        assert!(!state.apply_menu_action("shell.theme_dark"));
+        for skin in SkinId::ALL {
+            assert!(state.apply_menu_action(&format!("skin.{skin:?}")));
+            assert_eq!(state.skin, skin);
+        }
+    }
     /// Text must stay readable on every skin: primary text at least 7:1 and
     /// secondary text at least 4.5:1 against both the canvas and the card
     /// fill. Light grey on white is the failure this guards against.

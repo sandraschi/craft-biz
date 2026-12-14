@@ -193,6 +193,13 @@ pub struct AppMenus {
     pub middle: Vec<Menu>,
     /// Extra items at the end of Window.
     pub window: Vec<Item>,
+    /// View > Interface Theme entries (an app's skins). Empty: the plain
+    /// Dark / Light pair. Ids that do not start with `shell.` come back
+    /// through [`SuiteApp::menu_action`].
+    pub theme: Vec<Item>,
+    /// View > Language entries (the app's locales). Empty: the old
+    /// Deutsch / English pair. Ids come back through [`SuiteApp::menu_action`].
+    pub language: Vec<Item>,
     /// Extra items in Help (before Licenses & About).
     pub help: Vec<Item>,
 }
@@ -696,6 +703,22 @@ impl<A: SuiteApp> Shell<A> {
             am.view
         };
         let dark = self.settings.dark;
+        let theme_items = if am.theme.is_empty() {
+            vec![
+                Item::action(t("Dunkel", "Dark"), "shell.theme_dark").checked(dark),
+                Item::action(t("Hell", "Light"), "shell.theme_light").checked(!dark),
+            ]
+        } else {
+            am.theme
+        };
+        let language_items = if am.language.is_empty() {
+            vec![
+                Item::action("Deutsch", "shell.lang_de").checked(de),
+                Item::action("English", "shell.lang_en").checked(!de),
+            ]
+        } else {
+            am.language
+        };
         view.extend([
             Item::sep(),
             Item::action(t("Vergrößern", "Zoom In"), "shell.zoom_in").key_text("Ctrl+="),
@@ -703,20 +726,8 @@ impl<A: SuiteApp> Shell<A> {
             Item::action(t("Zoom 100%", "Reset Zoom (100%)"), "shell.zoom_reset")
                 .key_text("Ctrl+0"),
             Item::sep(),
-            Item::sub(
-                t("Farbschema", "Interface Theme"),
-                vec![
-                    Item::action(t("Dunkel", "Dark"), "shell.theme_dark").checked(dark),
-                    Item::action(t("Hell", "Light"), "shell.theme_light").checked(!dark),
-                ],
-            ),
-            Item::sub(
-                t("Sprache", "Language"),
-                vec![
-                    Item::action("Deutsch", "shell.lang_de").checked(de),
-                    Item::action("English", "shell.lang_en").checked(!de),
-                ],
-            ),
+            Item::sub(t("Farbschema", "Interface Theme"), theme_items),
+            Item::sub(t("Sprache", "Language"), language_items),
             Item::action(t("Neu laden", "Reload"), "shell.reload").key(Modifiers::NONE, Key::F5),
         ]);
 

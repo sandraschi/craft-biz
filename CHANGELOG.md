@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+## 0.3.2 - 2026-12-14
+
+- `AppMenus` gets `theme` and `language`. When an app fills them, View > Interface Theme lists those entries (an app's skins) and View > Language lists the app's locales, in place of the old fixed Dark/Light and Deutsch/English pairs. Empty keeps the old pairs.
+- `SkinState::menu_items()` and `SkinState::apply_menu_action()` give every craft the full skin list for View > Interface Theme without writing its own.
 ## 0.3.1 - 2026-12-14
 
 - The status bar no longer carries a Deutsch / English toggle button. The Language entry in the
