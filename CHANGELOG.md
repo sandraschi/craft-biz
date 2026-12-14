@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Docs (2026-12-14): planned `gvk` rule pack and dossier fields for the Verrechnungskonto watch (Austrian § 8 Abs. 2a KStG), README section "Planned". Design only; no code changed.
+
 ## 0.3.3 - 2026-12-14
 
 - Software renderer fallback. Every craft window now picks its graphics adapter itself (new craft_biz_ui::renderer): the best hardware adapter exactly as before, and a software rasterizer (Windows WARP, Mesa llvmpipe) when nothing else exists, instead of a black window or a failed start on GPU-less machines such as VirtualBox VMs with the basic display adapter. The environment variable CRAFT_RENDERER overrides it: uto (default), hardware (never software) or software (prefer the software adapter).

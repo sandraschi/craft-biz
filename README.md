@@ -111,6 +111,15 @@ Spec: `mcp-central-docs/standards/rust-artcraft/CRAFT_SKILLS_AND_CHAT_STANDARD.m
 - New path dependencies: `craft-skills` and `craft-ai-ui` from the craft-ai repo.
 - Pilot app: taskcraft.
 
+## Planned: `gvk` rule pack for shareholder current accounts (2026-12-14, not built)
+
+Design: `mcp-central-docs/projects/craft-fleet-expansion/specs/2026-12-14-gesellschafter-verrechnungskonto-design.md`.
+
+- `gvk`: pure rule pack for Austrian § 8 Abs. 2a KStG (from fiscal years ending in 2027, a GmbH's receivable against a natural-person shareholder or nahestehende Person above EUR 50,000 at the Bilanzstichtag counts as distributed; 27.5 % KESt). `GvkRule` holds every parameter with its source and date (threshold, rate, Zufluss cap of five months, one-week KESt deadline, and the defaults for the open legal questions: accrued interest included, no netting, one threshold per shareholder group). `assess()`, `kest_due()`, `warning_dates()` (T-90/T-30/T-7), `first_stichtag()`. No I/O, no clock reads, cents and basis points only.
+- `company`: additive dossier fields `Person.natural_person`, `Person.holding` (direct / indirect via, percent) and `Person.related_to` (relations confirmed by a named person before they affect any figure); `Company::fiscal_year_end()`.
+- `JurisdictionProfile::shareholder_account_rule()` (see setupcraft `docs/JURISDICTION_PLAN.md`): AT returns the rule, every other country `None`.
+- Users: buchcraft (status, forecast, worksheet, loan register), setupcraft (wizard fields), smbcraft (cockpit, FlowCraft workflow).
+
 ## Gates
 
 ```powershell
