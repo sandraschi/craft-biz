@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+## 0.3.1 - 2026-12-14
+
+- The status bar no longer carries a Deutsch / English toggle button. The Language entry in the
+  menu bar already switches the window language (all seven locales), so the button was a second,
+  two-language-only control. No API change; the status bar now starts with the status text.
+
 ## 0.3.0 - 2026-12-13
 
 - GmbH capital follows GesRAEG 2023 (2026-12-13): `FULL_SUBSCRIBED_CENTS` is now EUR 10,000

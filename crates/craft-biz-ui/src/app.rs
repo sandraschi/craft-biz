@@ -1470,11 +1470,6 @@ impl<A: SuiteApp> Shell<A> {
                     let info = format!("{}  v{}", self.app.status_info(), self.app.version());
                     let msg = self.toasts.latest().map(|(m, tone)| (m.to_string(), tone));
                     ui.horizontal(|ui| {
-                        let lang = if f.lang_de { "Deutsch" } else { "English" };
-                        if ui.button(lang).on_hover_text("Deutsch / English").clicked() {
-                            self.settings.lang = if f.lang_de { "en".into() } else { "de".into() };
-                            self.save_settings();
-                        }
                         status = shell::status_bar(
                             ui,
                             msg.as_ref().map(|(m, t)| (m.as_str(), *t)),
