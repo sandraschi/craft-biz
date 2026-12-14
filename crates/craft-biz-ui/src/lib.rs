@@ -29,6 +29,7 @@ pub mod i18n;
 pub mod kanban;
 pub mod menu;
 pub mod palette;
+pub mod renderer;
 pub mod shell;
 pub mod signals;
 pub mod skins;

@@ -1827,6 +1827,7 @@ impl<A: SuiteApp> Shell<A> {
         }
         let options = eframe::NativeOptions {
             viewport,
+            wgpu_options: crate::renderer::wgpu_options(crate::renderer::RenderMode::from_env()),
             ..Default::default()
         };
         eframe::run_native(&title, options, Box::new(move |_cc| Ok(Box::new(self))))
