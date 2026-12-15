@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+## 0.3.4 - 2026-12-15
+
+- Help Center: own Markdown renderer (`craft_biz_ui::markdown`, on pulldown-cmark 0.13) replaces egui_commonmark. Tables are no longer clipped: columns share the pane width, long words still break, and a table scrolls sideways only when its minimum widths exceed the pane. Bold is real bold, inline code sits on the baseline (own `inline-code` font family), line height 1.45, prose stays within a 680 pt reading width while tables and code blocks use the full pane, links are clickable (web and mailto). No public API change; apps pick it up by moving to this tag.
 - Docs (2026-12-14): planned `gvk` rule pack and dossier fields for the Verrechnungskonto watch (Austrian § 8 Abs. 2a KStG), README section "Planned". Design only; no code changed.
 
 ## 0.3.3 - 2026-12-14
