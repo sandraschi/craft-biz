@@ -343,6 +343,8 @@ pub struct Args {
     pub demo: bool,
     pub size: Option<(f32, f32)>,
     pub select: Option<String>,
+    /// `--skin NAME`: a skin from View > Interface Theme, e.g. `DaylightStudio`.
+    pub skin: Option<String>,
 }
 
 impl Args {
@@ -380,6 +382,17 @@ impl Args {
                     ));
                 }
                 "--select" => a.select = Some(val("--select")?),
+                "--skin" => {
+                    let v = val("--skin")?;
+                    if shell::skin_by_name(&v).is_none() {
+                        let names: Vec<String> = crate::skins::SkinId::ALL
+                            .iter()
+                            .map(|k| format!("{k:?}"))
+                            .collect();
+                        return Err(format!("unknown skin {v}; one of {}", names.join(", ")));
+                    }
+                    a.skin = Some(v);
+                }
                 "--smoke" => a.smoke = true,
                 "--demo" => a.demo = true,
                 "-h" | "--help" => return Err(HELP.into()),
@@ -396,6 +409,7 @@ impl Args {
 pub const HELP: &str = "Options:
   --db PATH          database (default: the app's usual location)
   --dark | --light   colour scheme (default: last used)
+  --skin NAME        skin, e.g. BattleConsole or DaylightStudio (default: last used)
   --lang de|en       language (default: last used)
   --view N           start in view N (0 = first)
   --select KEY       open this record (ticket, account, contract...)
@@ -509,6 +523,10 @@ impl<A: SuiteApp> Shell<A> {
     pub fn with_args(mut self, a: &Args) -> Self {
         if let Some(d) = a.dark {
             self.settings.dark = d;
+        }
+        if let Some(k) = a.skin.as_deref().and_then(shell::skin_by_name) {
+            self.settings.skin = Some(format!("{k:?}"));
+            self.settings.dark = !k.is_light();
         }
         if let Some(l) = &a.lang {
             self.settings.lang = if l.starts_with("en") {
@@ -702,12 +720,8 @@ impl<A: SuiteApp> Shell<A> {
         } else {
             am.view
         };
-        let dark = self.settings.dark;
         let theme_items = if am.theme.is_empty() {
-            vec![
-                Item::action(t("Dunkel", "Dark"), "shell.theme_dark").checked(dark),
-                Item::action(t("Hell", "Light"), "shell.theme_light").checked(!dark),
-            ]
+            shell::theme_items(&self.settings, de)
         } else {
             am.theme
         };
@@ -1030,8 +1044,13 @@ impl<A: SuiteApp> Shell<A> {
                 self.save_settings();
             }
             "theme_dark" | "theme_light" => {
-                shell::set_dark(ctx, &mut self.settings, id == "theme_dark");
+                shell::use_standard(ctx, &mut self.settings, id == "theme_dark");
                 self.save_settings();
+            }
+            skin if skin.starts_with("skin.") => {
+                if shell::select_skin(ctx, &mut self.settings, &skin["skin.".len()..]) {
+                    self.save_settings();
+                }
             }
             "lang_de" | "lang_en" => {
                 self.settings.lang = if id == "lang_de" { "de" } else { "en" }.into();
@@ -1640,7 +1659,7 @@ impl<A: SuiteApp> Shell<A> {
             let rows = self.shortcut_rows();
             let docs = self.app.docs();
             let skills = self.app.help_skills();
-            let help_md = self.app.help_md();
+            let help_md = self.app.help_md().or_else(|| help::embedded_help(&docs));
             let ch = help::show_center(
                 &ctx,
                 &mut self.help,
@@ -1937,6 +1956,9 @@ mod tests {
             (Some(true), Some(2), Some(1.5), Some((1280.0, 800.0)))
         );
         assert!(Args::parse_from(["--nope".to_string()]).is_err());
+        let s = Args::parse_from(["--skin", "DaylightStudio"].map(String::from)).unwrap();
+        assert_eq!(s.skin.as_deref(), Some("DaylightStudio"));
+        assert!(Args::parse_from(["--skin", "Mauve"].map(String::from)).is_err());
         assert!(Args::parse_from(["--view".to_string(), "x".to_string()]).is_err());
         assert!(search_hit("mock bird", &["Mockingbird Inc.", "x"]));
         assert!(!search_hit("zebra", &["Mockingbird"]));

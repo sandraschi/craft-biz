@@ -56,6 +56,20 @@ pub struct AppInfo {
 /// One row of the shortcut sheet: (group, keys, what it does).
 pub type ShortcutRow = (String, String, String);
 
+/// The compiled-in `HELP.md` among an app's docs, if there is one. The shell
+/// uses it for the tabbed Help Center when the app does not hand one over
+/// through `SuiteApp::help_md`, so an app that lists its HELP.md under
+/// Project Files & Docs gets filled Help tabs without more code.
+pub fn embedded_help(docs: &[Doc]) -> Option<&'static str> {
+    docs.iter()
+        .find(|d| {
+            d.path
+                .file_name()
+                .is_some_and(|n| n.eq_ignore_ascii_case("HELP.md"))
+        })
+        .and_then(|d| d.text)
+}
+
 /// A document for Help > Project Files & Docs.
 #[derive(Debug, Clone)]
 pub struct Doc {
@@ -934,6 +948,22 @@ mod help_suite_tests {
     use super::*;
     use egui_kittest::kittest::Queryable;
     use egui_kittest::Harness;
+
+    #[test]
+    fn embedded_help_md_from_docs_feeds_the_help_center() {
+        let docs = vec![
+            Doc::embedded("README.md", PathBuf::from("README.md"), "# Readme"),
+            Doc::embedded(
+                "Help",
+                PathBuf::from("C:/repo/HELP.md"),
+                "# Help\n\n## Get Started\n",
+            ),
+        ];
+        assert_eq!(embedded_help(&docs), Some("# Help\n\n## Get Started\n"));
+        let not_embedded = vec![Doc::file("HELP.md", PathBuf::from("HELP.md"))];
+        assert_eq!(embedded_help(&not_embedded), None);
+        assert_eq!(embedded_help(&[]), None);
+    }
 
     const FULL: &str = "# Demo help\n\n\
 ## Get Started\n\n### First steps\n\nRun the app in **demo** mode.\n\n\

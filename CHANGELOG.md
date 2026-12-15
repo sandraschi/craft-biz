@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+## 0.3.5 - 2026-12-15
+
+- Skins in every suite window. View > Interface Theme lists Standard Dark, Standard Light and the eleven skins of `craft_biz_ui::skins` when the app brings no theme entries of its own (`AppMenus::theme` empty). The choice is stored in the window's ui.json (`UiSettings::skin`, absent in old files = Standard), drives egui visuals and `theme::current` tokens, and the status-bar light/dark toggle switches to the skin's own light or dark partner instead of dropping it. New `--skin NAME` switch. New `shell::{apply_look, select_skin, use_standard, theme_items, skin_by_name}`. Embedded windows (SMBCraft) still follow the host.
+- Help Center fallback: when `SuiteApp::help_md` returns None, the shell uses a compiled-in HELP.md from `SuiteApp::docs` (`help::embedded_help`), so apps that list their HELP.md under Project Files & Docs get filled Help tabs.
+
 ## 0.3.4 - 2026-12-15
 
 - Help Center: own Markdown renderer (`craft_biz_ui::markdown`, on pulldown-cmark 0.13) replaces egui_commonmark. Tables are no longer clipped: columns share the pane width, long words still break, and a table scrolls sideways only when its minimum widths exceed the pane. Bold is real bold, inline code sits on the baseline (own `inline-code` font family), line height 1.45, prose stays within a 680 pt reading width while tables and code blocks use the full pane, links are clickable (web and mailto). No public API change; apps pick it up by moving to this tag.

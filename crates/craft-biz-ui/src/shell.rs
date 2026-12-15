@@ -2,6 +2,7 @@
 //! top bar, navigation rail, status bar, screenshots.
 
 use crate::a11y::AutomationId;
+use crate::skins::{SkinId, SkinState};
 use crate::theme::{self, semibold, Tone};
 use crate::widgets;
 use egui::{Context, CornerRadius, FontFamily, Key, Modifiers, RichText, Sense, Stroke, Ui};
@@ -24,6 +25,9 @@ pub struct UiSettings {
     pub layout: Layout,
     /// Recently opened databases, newest first (File > Open Recent).
     pub recent: Vec<String>,
+    /// Skin from View > Interface Theme (a [`SkinId`] name such as `"BattleConsole"`).
+    /// None: the plain suite theme, dark or light per `dark`.
+    pub skin: Option<String>,
 }
 
 impl Default for UiSettings {
@@ -34,6 +38,7 @@ impl Default for UiSettings {
             lang: "de".into(),
             layout: Layout::default(),
             recent: Vec::new(),
+            skin: None,
         }
     }
 }
@@ -147,7 +152,7 @@ pub fn settings_path(db: &Path) -> PathBuf {
 /// One-time setup: fonts, theme, zoom.
 pub fn install(ctx: &Context, s: &UiSettings) {
     theme::install_fonts(ctx);
-    theme::apply(ctx, s.dark);
+    apply_look(ctx, s);
     ctx.set_zoom_factor(s.zoom);
     ctx.options_mut(|o| o.zoom_with_keyboard = true);
 }
@@ -177,9 +182,99 @@ pub fn handle_zoom(ctx: &Context, s: &mut UiSettings) -> Option<f32> {
 }
 
 /// Toggle dark mode and re-apply the theme.
+/// Light or dark, as the status bar toggle and the Preferences dialog ask for it.
+/// With a skin, the skin's own partner is chosen (a dark skin goes to its light
+/// partner and back), so the toggle never silently drops the user's skin.
 pub fn set_dark(ctx: &Context, s: &mut UiSettings, dark: bool) {
+    if let Some(skin) = s.skin.as_deref().and_then(skin_by_name) {
+        if skin.is_light() == dark {
+            let next = if dark {
+                dark_partner(skin)
+            } else {
+                skin.light_partner()
+            };
+            s.skin = Some(format!("{next:?}"));
+        }
+    }
     s.dark = dark;
-    theme::apply(ctx, dark);
+    apply_look(ctx, s);
+}
+
+/// A skin by its [`SkinId`] name, e.g. `"DaylightStudio"`.
+pub fn skin_by_name(name: &str) -> Option<SkinId> {
+    SkinId::ALL
+        .iter()
+        .copied()
+        .find(|k| format!("{k:?}") == name)
+}
+
+fn dark_partner(light: SkinId) -> SkinId {
+    SkinId::ALL
+        .iter()
+        .copied()
+        .find(|k| !k.is_light() && k.light_partner() == light)
+        .unwrap_or(SkinId::BattleConsole)
+}
+
+/// Paint the window in the chosen look: the skin's palette and tokens, or the
+/// plain suite theme when no skin is set.
+pub fn apply_look(ctx: &Context, s: &UiSettings) {
+    match s.skin.as_deref().and_then(skin_by_name) {
+        Some(skin) => {
+            theme::apply(ctx, !skin.is_light());
+            let state = SkinState {
+                skin,
+                decor: skin.recommended_decor(),
+                last_dark: skin,
+                backdrop: skin.recommended_backdrop(),
+                app: String::new(),
+                ..SkinState::default()
+            };
+            state.apply_to_ctx(ctx);
+            theme::set_tokens(ctx, state.palette().tokens());
+        }
+        None => {
+            theme::clear_tokens(ctx);
+            theme::apply(ctx, s.dark);
+        }
+    }
+}
+
+/// View > Interface Theme > a skin. False when `name` is no skin.
+pub fn select_skin(ctx: &Context, s: &mut UiSettings, name: &str) -> bool {
+    let Some(skin) = skin_by_name(name) else {
+        return false;
+    };
+    s.skin = Some(format!("{skin:?}"));
+    s.dark = !skin.is_light();
+    apply_look(ctx, s);
+    true
+}
+
+/// View > Interface Theme > Standard Dark / Standard Light: no skin.
+pub fn use_standard(ctx: &Context, s: &mut UiSettings, dark: bool) {
+    s.skin = None;
+    s.dark = dark;
+    apply_look(ctx, s);
+}
+
+/// Entries of View > Interface Theme when the app brings none of its own:
+/// the plain suite theme (dark, light), then every skin. The current one is checked.
+pub fn theme_items(s: &UiSettings, de: bool) -> Vec<crate::menu::Item> {
+    use crate::menu::Item;
+    let t = |d: &str, e: &str| if de { d.to_string() } else { e.to_string() };
+    let current = s.skin.as_deref().and_then(skin_by_name);
+    let mut items = vec![
+        Item::action(t("Standard dunkel", "Standard Dark"), "shell.theme_dark")
+            .checked(current.is_none() && s.dark),
+        Item::action(t("Standard hell", "Standard Light"), "shell.theme_light")
+            .checked(current.is_none() && !s.dark),
+        Item::sep(),
+    ];
+    items.extend(SkinId::ALL.iter().map(|&k| {
+        Item::action(k.label(), &format!("shell.skin.{k:?}")).checked(current == Some(k))
+    }));
+    items
 }
 
 struct Toast {
@@ -592,5 +687,74 @@ mod tests {
             settings_path(Path::new("C:/x/app.db")),
             Path::new("C:/x").join("ui.json")
         );
+    }
+
+    fn action_id(i: &crate::menu::Item) -> Option<String> {
+        match &i.kind {
+            crate::menu::Kind::Action(id) => Some(id.clone()),
+            _ => None,
+        }
+    }
+
+    #[test]
+    fn theme_menu_lists_standard_pair_then_every_skin() {
+        let s = UiSettings::default();
+        let items = theme_items(&s, false);
+        let ids: Vec<String> = items.iter().filter_map(action_id).collect();
+        assert_eq!(ids[0], "shell.theme_dark");
+        assert_eq!(ids[1], "shell.theme_light");
+        for skin in SkinId::ALL {
+            assert!(
+                ids.contains(&format!("shell.skin.{skin:?}")),
+                "missing {skin:?} in {ids:?}"
+            );
+        }
+        // Standard light is the default and is the checked entry.
+        let checked: Vec<String> = items
+            .iter()
+            .filter(|i| i.checked == Some(true))
+            .filter_map(action_id)
+            .collect();
+        assert_eq!(checked, vec!["shell.theme_light".to_string()]);
+    }
+
+    #[test]
+    fn picking_a_skin_sets_tokens_and_dark_mode_and_standard_clears_it() {
+        let ctx = Context::default();
+        let mut s = UiSettings::default();
+        assert!(select_skin(&ctx, &mut s, "BattleConsole"));
+        assert_eq!(s.skin.as_deref(), Some("BattleConsole"));
+        assert!(s.dark, "Battle Console is a dark skin");
+        let want = SkinId::BattleConsole
+            .palette(SkinId::BattleConsole.recommended_decor())
+            .tokens();
+        assert_eq!(theme::current(&ctx).canvas, want.canvas);
+        let checked: Vec<String> = theme_items(&s, false)
+            .iter()
+            .filter(|i| i.checked == Some(true))
+            .filter_map(action_id)
+            .collect();
+        assert_eq!(checked, vec!["shell.skin.BattleConsole".to_string()]);
+
+        // The light/dark toggle keeps the skin family: a dark skin goes to its light partner.
+        set_dark(&ctx, &mut s, false);
+        let now = s.skin.clone().unwrap_or_default();
+        assert!(!s.dark);
+        assert_ne!(now, "BattleConsole");
+        assert!(skin_by_name(&now).is_some_and(|k| k.is_light()));
+
+        // Standard Dark from the menu drops the skin and the override tokens.
+        assert!(!select_skin(&ctx, &mut s, "NoSuchSkin"));
+        use_standard(&ctx, &mut s, true);
+        assert_eq!(s.skin, None);
+        assert!(s.dark);
+        assert_eq!(theme::current(&ctx).canvas, theme::tokens(true).canvas);
+    }
+
+    #[test]
+    fn old_settings_without_a_skin_still_load() {
+        let s: UiSettings = serde_json::from_str(r#"{"dark":true,"zoom":1.0}"#).unwrap();
+        assert_eq!(s.skin, None);
+        assert!(s.dark);
     }
 }
