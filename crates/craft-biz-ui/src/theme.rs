@@ -342,8 +342,30 @@ fn font_definitions(system: bool) -> FontDefinitions {
     }
     m.push(BUNDLED_SYMBOLS.into());
     m.extend(cjk.iter().cloned());
+    // Inline code sits in a line of proportional text. Monospace faces have other ascent and
+    // descent than the text face, so centred in the same line they ride high; a copy of each
+    // face moved down by a fraction of its size puts code on the text baseline.
+    let mut inline: Vec<String> = Vec::new();
+    for key in &m {
+        if let Some(fd) = defs.font_data.get(key) {
+            let mut moved = (**fd).clone();
+            moved.tweak.y_offset_factor += INLINE_CODE_DROP;
+            let k = format!("{key}#inline");
+            defs.font_data.insert(k.clone(), Arc::new(moved));
+            inline.push(k);
+        }
+    }
     defs.families.insert(FontFamily::Monospace, m);
+    defs.families.insert(inline_code(), inline);
     defs
+}
+
+/// How far inline code moves down, as a fraction of its font size.
+const INLINE_CODE_DROP: f32 = 0.24;
+
+/// Monospace for code inside a line of text, on the text baseline (see `font_definitions`).
+pub fn inline_code() -> FontFamily {
+    FontFamily::Name("inline-code".into())
 }
 
 /// Text sizes and spacing shared by all suite apps.

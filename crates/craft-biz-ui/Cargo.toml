@@ -27,8 +27,8 @@ image.workspace = true
 eframe = { version = "0.37", default-features = false, features = ["default_fonts", "wgpu", "accesskit"] }
 rfd = "0.17"
 # Help Center renders HELP.md and the docs as markdown (CRAFT_MENU_BAR_STANDARD 2B.2).
-# 0.26 is the release for egui 0.37. Only the parser: no image loading, no regex.
-egui_commonmark = { version = "0.26", default-features = false, features = ["pulldown_cmark"] }
+# Markdown parser for the Help Center renderer (src/markdown.rs). No HTML output needed.
+pulldown-cmark = { version = "0.13", default-features = false }
 
 [features]
 default = ["gantt"]

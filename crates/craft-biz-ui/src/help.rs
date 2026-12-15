@@ -2,9 +2,9 @@
 //! existing [`crate::palette`]; this module draws the other four dialogs:
 //! Keyboard Shortcuts, Project Files & Docs, Licenses & Notices, About.
 
+use crate::markdown::MarkdownCache;
 use crate::theme::{self, semibold};
 use egui::{Context, RichText, Ui};
-use egui_commonmark::{CommonMarkCache, CommonMarkViewer};
 use std::path::PathBuf;
 
 /// The seven `HELP.md` sections every craft app has, by their standard heading
@@ -198,7 +198,7 @@ pub struct HelpState {
     filter: String,
     doc: Option<(String, Result<String, String>)>,
     skill: Option<(String, Result<String, String>)>,
-    md: CommonMarkCache,
+    md: MarkdownCache,
 }
 
 impl HelpState {
@@ -581,17 +581,13 @@ fn reading_style(ui: &mut Ui) {
 }
 
 /// Markdown in a scrolling reading column of about 72 characters (2B.2 rules 1 and 3).
-fn markdown_pane(ui: &mut Ui, cache: &mut CommonMarkCache, salt: (&str, &str), text: &str) {
+fn markdown_pane(ui: &mut Ui, cache: &mut MarkdownCache, salt: (&str, &str), text: &str) {
     egui::ScrollArea::vertical()
         .id_salt(salt)
         .auto_shrink([false, false])
         .show(ui, |ui| {
             reading_style(ui);
-            let width = ui.available_width().min(READING_WIDTH);
-            ui.vertical(|ui| {
-                ui.set_max_width(width);
-                CommonMarkViewer::new().show(ui, cache, text);
-            });
+            crate::markdown::show(ui, cache, text, READING_WIDTH);
         });
 }
 
@@ -621,7 +617,7 @@ fn title_row(ui: &mut Ui, title: &str, copy: Option<&str>, de: bool) {
 }
 
 /// One Help Center section from `HELP.md`; a missing section says so (2B.1, no filler).
-fn section_ui(ui: &mut Ui, cache: &mut CommonMarkCache, title: &str, body: &str, de: bool) {
+fn section_ui(ui: &mut Ui, cache: &mut MarkdownCache, title: &str, body: &str, de: bool) {
     let text = without_heading(body).trim();
     if text.is_empty() {
         title_row(ui, title, None, de);
@@ -651,7 +647,7 @@ fn is_markdown(path: &std::path::Path) -> bool {
 fn doc_list_ui(
     ui: &mut Ui,
     selected: &mut Option<(String, Result<String, String>)>,
-    cache: &mut CommonMarkCache,
+    cache: &mut MarkdownCache,
     docs: &[Doc],
     salt: &str,
     de: bool,

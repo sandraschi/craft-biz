@@ -27,6 +27,7 @@ pub mod gantt;
 pub mod help;
 pub mod i18n;
 pub mod kanban;
+pub mod markdown;
 pub mod menu;
 pub mod palette;
 pub mod renderer;
