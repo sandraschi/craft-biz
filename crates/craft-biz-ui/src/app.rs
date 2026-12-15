@@ -345,6 +345,24 @@ pub struct Args {
     pub select: Option<String>,
     /// `--skin NAME`: a skin from View > Interface Theme, e.g. `DaylightStudio`.
     pub skin: Option<String>,
+    /// `--open-help TAB`: start with the Help Center open at this tab (screenshots, docs).
+    pub open_help: Option<HelpTab>,
+}
+
+/// `--open-help` names: the Help menu ids.
+fn help_tab_by_name(name: &str) -> Option<HelpTab> {
+    Some(match name {
+        "getting_started" | "get_started" => HelpTab::GetStarted,
+        "functions" => HelpTab::Functions,
+        "usage" => HelpTab::Usage,
+        "tips_tricks" => HelpTab::TipsTricks,
+        "pitfalls_safety" => HelpTab::PitfallsSafety,
+        "planned_extensions" => HelpTab::PlannedExtensions,
+        "skills" => HelpTab::Skills,
+        "other_crafts" => HelpTab::OtherCrafts,
+        "docs" => HelpTab::Docs,
+        _ => return None,
+    })
 }
 
 impl Args {
@@ -393,6 +411,12 @@ impl Args {
                     }
                     a.skin = Some(v);
                 }
+                "--open-help" => {
+                    let v = val("--open-help")?;
+                    a.open_help = Some(help_tab_by_name(&v).ok_or_else(|| {
+                        format!("unknown help tab {v}; one of getting_started, functions, usage, tips_tricks, pitfalls_safety, planned_extensions, skills, other_crafts, docs")
+                    })?);
+                }
                 "--smoke" => a.smoke = true,
                 "--demo" => a.demo = true,
                 "-h" | "--help" => return Err(HELP.into()),
@@ -410,6 +434,7 @@ pub const HELP: &str = "Options:
   --db PATH          database (default: the app's usual location)
   --dark | --light   colour scheme (default: last used)
   --skin NAME        skin, e.g. BattleConsole or DaylightStudio (default: last used)
+  --open-help TAB    open the Help Center at TAB (getting_started, usage, tips_tricks...)
   --lang de|en       language (default: last used)
   --view N           start in view N (0 = first)
   --select KEY       open this record (ticket, account, contract...)
@@ -545,6 +570,9 @@ impl<A: SuiteApp> Shell<A> {
         self.shot = a.screenshot.clone().map(Shot::new);
         if let Some(k) = &a.select {
             self.app.select(k);
+        }
+        if let Some(tab) = a.open_help {
+            self.help.open_tab(tab);
         }
         self
     }
@@ -1959,6 +1987,9 @@ mod tests {
         let s = Args::parse_from(["--skin", "DaylightStudio"].map(String::from)).unwrap();
         assert_eq!(s.skin.as_deref(), Some("DaylightStudio"));
         assert!(Args::parse_from(["--skin", "Mauve"].map(String::from)).is_err());
+        let h = Args::parse_from(["--open-help", "usage"].map(String::from)).unwrap();
+        assert_eq!(h.open_help, Some(HelpTab::Usage));
+        assert!(Args::parse_from(["--open-help", "nope"].map(String::from)).is_err());
         assert!(Args::parse_from(["--view".to_string(), "x".to_string()]).is_err());
         assert!(search_hit("mock bird", &["Mockingbird Inc.", "x"]));
         assert!(!search_hit("zebra", &["Mockingbird"]));
