@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+## 0.3.7 - 2026-12-16
+
+- `craft_biz::founding`: company founding knowledge moved here from smbcraft-core so SetupCraft and SMBCraft share one copy (Sandra, 2026-12-16: fold SMBCraft's founding desk into SetupCraft). `Jurisdiction` (AT, UK, US) and `CurrencyCode` with their serde names unchanged, `FounderMode`, legal-form guides with step checklists (`LEGAL_FORMS`, `forms_for`, `find_form`), `estimate_employer_cost` (AT 14x salaries plus Lohnnebenkosten, UK, US), `simulate_convertible_dilution` (Wandeldarlehen / SAFE) and `GRANT_PROGRAMS` / `grants_for`. Orientation only, not legal or tax advice.
+
 ## 0.3.6 - 2026-12-16
 
 - Shared chat dock (CRAFT_SKILLS_AND_CHAT_STANDARD): apps opt in with `SuiteApp::chat() -> true` and get Window > Chat (Ctrl+J) and Window > LLM & Chat Settings. `chat::SuiteChatHost` turns the app's MCP tool table into chat tools (`annotations.readOnlyHint` tools run directly, every other tool waits for Allow once / Deny), its smoke tool into the live status, Help > Bundled Skills into skills and `SuiteApp::chat_selection(view)` into the selection; tool calls go through the new `SuiteApp::call_as(tool, args, actor)` with actor `chat:<provider>/<model>`. Dock, prompt, tool loop and settings come from aicraft's craft-ai-ui (`ChatPanel`, `LlmSettingsPanel`) on craft-ai-core's `chat()` (pinned rev 08beb39). Off by default, so apps with their own `chat_panel` do not show two chats. Embedded windows (SMBCraft) never show it.

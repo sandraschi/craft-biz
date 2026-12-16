@@ -14,6 +14,7 @@ pub mod company;
 pub mod confine;
 pub mod deadline;
 pub mod ekr;
+pub mod founding;
 pub mod holidays;
 pub mod i18n;
 pub mod mcp;
