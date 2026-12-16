@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+## 0.3.6 - 2026-12-16
+
+- Shared chat dock (CRAFT_SKILLS_AND_CHAT_STANDARD): apps opt in with `SuiteApp::chat() -> true` and get Window > Chat (Ctrl+J) and Window > LLM & Chat Settings. `chat::SuiteChatHost` turns the app's MCP tool table into chat tools (`annotations.readOnlyHint` tools run directly, every other tool waits for Allow once / Deny), its smoke tool into the live status, Help > Bundled Skills into skills and `SuiteApp::chat_selection(view)` into the selection; tool calls go through the new `SuiteApp::call_as(tool, args, actor)` with actor `chat:<provider>/<model>`. Dock, prompt, tool loop and settings come from aicraft's craft-ai-ui (`ChatPanel`, `LlmSettingsPanel`) on craft-ai-core's `chat()` (pinned rev 08beb39). Off by default, so apps with their own `chat_panel` do not show two chats. Embedded windows (SMBCraft) never show it.
+- Window options: `--open-help TAB` opens the Help Center at a tab, `--chat` opens the chat dock.
+
 ## 0.3.5 - 2026-12-15
 
 - Skins in every suite window. View > Interface Theme lists Standard Dark, Standard Light and the eleven skins of `craft_biz_ui::skins` when the app brings no theme entries of its own (`AppMenus::theme` empty). The choice is stored in the window's ui.json (`UiSettings::skin`, absent in old files = Standard), drives egui visuals and `theme::current` tokens, and the status-bar light/dark toggle switches to the skin's own light or dark partner instead of dropping it. New `--skin NAME` switch. New `shell::{apply_look, select_skin, use_standard, theme_items, skin_by_name}`. Embedded windows (SMBCraft) still follow the host.

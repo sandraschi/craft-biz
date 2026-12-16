@@ -29,6 +29,9 @@ rfd = "0.17"
 # Help Center renders HELP.md and the docs as markdown (CRAFT_MENU_BAR_STANDARD 2B.2).
 # Markdown parser for the Help Center renderer (src/markdown.rs). No HTML output needed.
 pulldown-cmark = { version = "0.13", default-features = false }
+# Shared chat dock and LLM settings (CRAFT_SKILLS_AND_CHAT_STANDARD): ChatPanel,
+# ChatHost and craft-ai-core's chat() with tool calls. Pinned by rev like egui_gantt.
+craft-ai-ui = { git = "https://github.com/sandraschi/aicraft", rev = "08beb39e9151482836f5273f493ea85bb57d1ef8" }
 
 [features]
 default = ["gantt"]

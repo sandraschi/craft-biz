@@ -21,6 +21,7 @@ pub mod a11y;
 pub mod app;
 pub mod bookend;
 pub mod catalog;
+pub mod chat;
 pub mod coverage;
 #[cfg(feature = "gantt")]
 pub mod gantt;

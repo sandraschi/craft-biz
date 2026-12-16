@@ -235,7 +235,24 @@ pub trait SuiteApp {
         false
     }
     /// Right chat dock. Default draws nothing. Shown before the central panel.
+    /// Apps with a chat of their own use this; the shared one is [`SuiteApp::chat`].
     fn chat_panel(&mut self, _ui: &mut Ui) {}
+    /// Opt in to the shared chat dock (Window > Chat, Ctrl+J): the app's tools,
+    /// its smoke tool as live status, read-only tools without asking, every
+    /// other tool behind a confirm card. Off by default so apps with their own
+    /// `chat_panel` do not show two chats.
+    fn chat(&self) -> bool {
+        false
+    }
+    /// What is open in view `view`, for the chat's context (part 5 of the prompt).
+    fn chat_selection(&mut self, _view: usize) -> Option<Value> {
+        None
+    }
+    /// A tool call made on someone's behalf (`chat:<provider>/<model>`, ...).
+    /// Apps that keep a change history record the actor; default: [`SuiteApp::call`].
+    fn call_as(&mut self, tool: &str, args: &Value, _actor: &str) -> Result<Value, String> {
+        self.call(tool, args)
+    }
     /// Extra buttons in the top bar (right side, before the palette button).
     fn top_actions(&mut self, _ui: &mut Ui, _f: &mut Frame) {}
     fn bus(&self) -> &Bus;
@@ -347,6 +364,8 @@ pub struct Args {
     pub skin: Option<String>,
     /// `--open-help TAB`: start with the Help Center open at this tab (screenshots, docs).
     pub open_help: Option<HelpTab>,
+    /// `--chat`: start with the chat dock open (apps that opted in).
+    pub chat: bool,
 }
 
 /// `--open-help` names: the Help menu ids.
@@ -418,6 +437,7 @@ impl Args {
                     })?);
                 }
                 "--smoke" => a.smoke = true,
+                "--chat" => a.chat = true,
                 "--demo" => a.demo = true,
                 "-h" | "--help" => return Err(HELP.into()),
                 other => return Err(format!("unknown argument {other}\n\n{HELP}")),
@@ -435,6 +455,7 @@ pub const HELP: &str = "Options:
   --dark | --light   colour scheme (default: last used)
   --skin NAME        skin, e.g. BattleConsole or DaylightStudio (default: last used)
   --open-help TAB    open the Help Center at TAB (getting_started, usage, tips_tricks...)
+  --chat             open the chat dock (Window > Chat, Ctrl+J)
   --lang de|en       language (default: last used)
   --view N           start in view N (0 = first)
   --select KEY       open this record (ticket, account, contract...)
@@ -472,6 +493,8 @@ pub struct Shell<A: SuiteApp> {
     toasts: Toasts,
     palette: Palette,
     dock: SignalsDock,
+    chat: crate::chat::ChatPanel,
+    llm: Option<crate::chat::LlmSettingsPanel>,
     shot: Option<Shot>,
     result: Option<(String, Value)>,
     confirm: Option<Confirm>,
@@ -503,6 +526,8 @@ impl<A: SuiteApp> Shell<A> {
             toasts: Toasts::default(),
             palette: Palette::default(),
             dock: SignalsDock::default(),
+            chat: crate::chat::ChatPanel::new(),
+            llm: None,
             shot: None,
             result: None,
             confirm: None,
@@ -573,6 +598,9 @@ impl<A: SuiteApp> Shell<A> {
         }
         if let Some(tab) = a.open_help {
             self.help.open_tab(tab);
+        }
+        if a.chat {
+            self.chat.open = true;
         }
         self
     }
@@ -793,6 +821,18 @@ impl<A: SuiteApp> Shell<A> {
             Item::action(t("Signale", "Signals Dock"), "shell.toggle_dock").checked(self.dock.open),
             Item::action(t("Statusleiste", "Status Bar"), "shell.toggle_status").checked(l.status),
         ];
+        if self.app.chat() && !self.embedded {
+            window.push(Item::sep());
+            window.push(
+                Item::action(t("Chat", "Chat"), "shell.toggle_chat")
+                    .key(cmd, Key::J)
+                    .checked(self.chat.open),
+            );
+            window.push(Item::action(
+                t("LLM- und Chat-Einstellungen...", "LLM & Chat Settings..."),
+                "shell.llm_settings",
+            ));
+        }
         if !am.window.is_empty() {
             window.push(Item::sep());
             window.extend(am.window);
@@ -1124,6 +1164,10 @@ impl<A: SuiteApp> Shell<A> {
             "toggle_dock" => {
                 self.dock.open = !self.dock.open;
                 self.dock.refresh(self.app.bus(), self.app.id(), true);
+            }
+            "toggle_chat" => self.chat.open = !self.chat.open,
+            "llm_settings" => {
+                self.llm = Some(crate::chat::LlmSettingsPanel::new(self.app.id()));
             }
             "palette" => self.palette.open_list(),
             "shortcuts" => self.help.open(Dialog::Shortcuts),
@@ -1639,6 +1683,37 @@ impl<A: SuiteApp> Shell<A> {
                             self.app.detail(ui, self.view, &mut f);
                         });
                 });
+        }
+
+        if self.app.chat() && !self.embedded {
+            self.chat.lang_de = f.lang_de;
+            let mut host = crate::chat::SuiteChatHost {
+                app: &mut self.app,
+                view: self.view,
+            };
+            self.chat.dock(ui, &mut host);
+            if self.chat.settings_requested {
+                self.chat.settings_requested = false;
+                self.llm = Some(crate::chat::LlmSettingsPanel::new(self.app.id()));
+            }
+        }
+        if let Some(panel) = &mut self.llm {
+            let mut open = true;
+            panel.poll(&ctx);
+            let dark = self.settings.dark;
+            egui::Window::new(if f.lang_de {
+                "LLM- und Chat-Einstellungen"
+            } else {
+                "LLM & Chat Settings"
+            })
+            .open(&mut open)
+            .default_size([640.0, 560.0])
+            .show(&ctx, |ui| {
+                egui::ScrollArea::vertical().show(ui, |ui| panel.render(ui, dark));
+            });
+            if !open {
+                self.llm = None;
+            }
         }
 
         self.app.chat_panel(ui);
