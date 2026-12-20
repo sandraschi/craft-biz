@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Suite navigation rail: `NavEntry::group` captions are now clickable collapse headers. First launch collapses every group except the one that holds the current view; later toggles persist in `ui.json` (`nav_collapsed`, `nav_collapse_ready`). Opening a page expands its group.
+
 ## 0.3.7 - 2026-12-16
 
 - `craft_biz::founding`: company founding knowledge moved here from smbcraft-core so SetupCraft and SMBCraft share one copy (Sandra, 2026-12-16: fold SMBCraft's founding desk into SetupCraft). `Jurisdiction` (AT, UK, US) and `CurrencyCode` with their serde names unchanged, `FounderMode`, legal-form guides with step checklists (`LEGAL_FORMS`, `forms_for`, `find_form`), `estimate_employer_cost` (AT 14x salaries plus Lohnnebenkosten, UK, US), `simulate_convertible_dilution` (Wandeldarlehen / SAFE) and `GRANT_PROGRAMS` / `grants_for`. Orientation only, not legal or tax advice.

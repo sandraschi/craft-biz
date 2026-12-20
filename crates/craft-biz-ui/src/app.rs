@@ -1594,6 +1594,50 @@ impl<A: SuiteApp> Shell<A> {
         }
 
         if !self.embedded && self.settings.layout.nav {
+            let nav_groups: Vec<String> = {
+                let mut groups = Vec::new();
+                for n in &nav {
+                    if let Some(name) = &n.group {
+                        if !groups.iter().any(|g| g == name) {
+                            groups.push(name.clone());
+                        }
+                    }
+                }
+                groups
+            };
+            let current_group = {
+                let mut last: Option<String> = None;
+                let mut found = None;
+                for (i, n) in nav.iter().enumerate() {
+                    if let Some(name) = &n.group {
+                        last = Some(name.clone());
+                    }
+                    if nav_target(n, i) == self.view {
+                        found = last.clone();
+                        break;
+                    }
+                }
+                found
+            };
+            if !nav_groups.is_empty() {
+                if !self.settings.nav_collapse_ready {
+                    self.settings
+                        .collapse_nav_groups_except(&nav_groups, current_group.as_deref());
+                    self.save_settings();
+                } else {
+                    let last_id = egui::Id::unique("suite_nav_last_view");
+                    let last = ui.ctx().data(|d| d.get_temp::<usize>(last_id));
+                    if last != Some(self.view) {
+                        if let Some(g) = current_group.as_deref() {
+                            if self.settings.nav_group_collapsed(g) {
+                                self.settings.expand_nav_group(g);
+                                self.save_settings();
+                            }
+                        }
+                        ui.ctx().data_mut(|d| d.insert_temp(last_id, self.view));
+                    }
+                }
+            }
             egui::Panel::left("suite_nav")
                 .resizable(false)
                 .exact_size(214.0)
@@ -1605,9 +1649,28 @@ impl<A: SuiteApp> Shell<A> {
                 )
                 .show(ui, |ui| {
                     egui::ScrollArea::vertical().show(ui, |ui| {
+                        let mut hide_group = false;
                         for (i, n) in nav.iter().enumerate() {
                             if let Some(g) = &n.group {
-                                shell::nav_caption(ui, g);
+                                let collapsed = self.settings.nav_group_collapsed(g);
+                                hide_group = collapsed;
+                                let header = shell::nav_group_header(ui, g, collapsed)
+                                    .automation_id(&crate::a11y::sanitize(&format!(
+                                        "nav.group.{g}"
+                                    )))
+                                    .on_hover_text(if f.lang_de {
+                                        "Gruppe ein- oder ausklappen"
+                                    } else {
+                                        "Collapse or expand group"
+                                    });
+                                if header.clicked() {
+                                    self.settings.toggle_nav_group(g);
+                                    self.save_settings();
+                                    hide_group = self.settings.nav_group_collapsed(g);
+                                }
+                            }
+                            if hide_group {
+                                continue;
                             }
                             if shell::nav_item(
                                 ui,

@@ -28,6 +28,11 @@ pub struct UiSettings {
     /// Skin from View > Interface Theme (a [`SkinId`] name such as `"BattleConsole"`).
     /// None: the plain suite theme, dark or light per `dark`.
     pub skin: Option<String>,
+    /// Navigation-rail group captions that are currently collapsed.
+    pub nav_collapsed: Vec<String>,
+    /// False until the rail has applied the first-run collapse: every group
+    /// shut except the one that holds the current view.
+    pub nav_collapse_ready: bool,
 }
 
 impl Default for UiSettings {
@@ -39,7 +44,37 @@ impl Default for UiSettings {
             layout: Layout::default(),
             recent: Vec::new(),
             skin: None,
+            nav_collapsed: Vec::new(),
+            nav_collapse_ready: false,
         }
+    }
+}
+
+impl UiSettings {
+    pub fn nav_group_collapsed(&self, name: &str) -> bool {
+        self.nav_collapsed.iter().any(|g| g == name)
+    }
+
+    pub fn toggle_nav_group(&mut self, name: &str) {
+        if let Some(i) = self.nav_collapsed.iter().position(|g| g == name) {
+            self.nav_collapsed.remove(i);
+        } else {
+            self.nav_collapsed.push(name.to_string());
+        }
+    }
+
+    pub fn expand_nav_group(&mut self, name: &str) {
+        self.nav_collapsed.retain(|g| g != name);
+    }
+
+    /// First-run rail: collapse every group except `keep`.
+    pub fn collapse_nav_groups_except(&mut self, groups: &[String], keep: Option<&str>) {
+        self.nav_collapsed = groups
+            .iter()
+            .filter(|g| keep != Some(g.as_str()))
+            .cloned()
+            .collect();
+        self.nav_collapse_ready = true;
     }
 }
 
@@ -511,6 +546,37 @@ pub fn nav_caption(ui: &mut Ui, text: &str) {
     ui.add_space(2.0);
 }
 
+/// Clickable group header in the navigation rail. Returns the click response.
+pub fn nav_group_header(ui: &mut Ui, text: &str, collapsed: bool) -> egui::Response {
+    let t = theme::current(ui.ctx());
+    ui.add_space(8.0);
+    let w = ui.available_width();
+    let (rect, resp) = ui.allocate_exact_size(egui::vec2(w, 22.0), Sense::click());
+    resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, text));
+    if ui.is_rect_visible(rect) {
+        if resp.hovered() {
+            ui.painter()
+                .rect_filled(rect, CornerRadius::same(5), t.sunken);
+        }
+        let mark = if collapsed { "\u{25B6}" } else { "\u{25BC}" };
+        ui.painter().text(
+            rect.left_center() + egui::vec2(4.0, 0.0),
+            egui::Align2::LEFT_CENTER,
+            mark,
+            egui::FontId::proportional(12.0),
+            t.text_weak,
+        );
+        ui.painter().text(
+            rect.left_center() + egui::vec2(18.0, 0.0),
+            egui::Align2::LEFT_CENTER,
+            text.to_uppercase(),
+            egui::FontId::new(11.5, semibold()),
+            t.text_weak,
+        );
+    }
+    resp.on_hover_cursor(egui::CursorIcon::PointingHand)
+}
+
 /// Status bar: last message left, zoom / theme / version right. Returns true when the theme button was clicked.
 pub fn status_bar(
     ui: &mut Ui,
@@ -680,8 +746,24 @@ mod tests {
             Layout::default(),
             "old ui.json without layout falls back to the default"
         );
+        assert!(
+            !UiSettings::load(&p).nav_collapse_ready,
+            "old ui.json without nav collapse fields falls back to the default"
+        );
         std::fs::write(&p, b"junk").unwrap();
         assert_eq!(UiSettings::load(&p), UiSettings::default());
+        let mut groups = UiSettings::default();
+        let names = vec!["Host".to_string(), "Files".to_string()];
+        groups.collapse_nav_groups_except(&names, Some("Host"));
+        assert!(groups.nav_collapse_ready);
+        assert!(!groups.nav_group_collapsed("Host"));
+        assert!(groups.nav_group_collapsed("Files"));
+        groups.toggle_nav_group("Files");
+        assert!(!groups.nav_group_collapsed("Files"));
+        groups.toggle_nav_group("Host");
+        assert!(groups.nav_group_collapsed("Host"));
+        groups.expand_nav_group("Host");
+        assert!(!groups.nav_group_collapsed("Host"));
         let _ = std::fs::remove_dir_all(dir);
         assert_eq!(
             settings_path(Path::new("C:/x/app.db")),
