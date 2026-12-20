@@ -1,0 +1,172 @@
+# Chinese, simplified (zh) catalog for craft-biz-ui, the shared widgets and shells of the back-office crafts.
+# Machine translation, unreviewed.
+# Columns, separated by a TAB:  context <TAB> English source text <TAB> translation
+#   context  usually empty. `{name}` placeholders must appear in both columns (in any order).
+#   escapes  \n  \t  \\  inside a column.
+# Same format as storytold/craft-i18n, so the file can move there unchanged.
+	General	常规
+	Command palette (same as Ctrl+K)	命令面板（同 Ctrl+K）
+	Keyboard shortcuts (same as F1)	键盘快捷键（同 F1）
+	Zoom	缩放
+	Close a dialog	关闭对话框
+	copied	已复制
+	Click into a text field first	请先点击文本框
+	All files	所有文件
+	reloaded	已重新加载
+	Switch view	切换视图
+	Actions	操作
+	Search...	搜索...
+	Commands  Ctrl+K	命令  Ctrl+K
+	Collapse or expand group	折叠或展开分组
+	LLM & Chat Settings	LLM 与聊天设置
+	Open Database...	打开数据库...
+	(empty)	（空）
+	Clear Recent Files	清除最近的文件
+	Open Recent	打开最近的文件
+	Save	保存
+	Close	关闭
+	Quit	退出
+	Undo	撤销
+	Nothing to undo	没有可撤销的操作
+	Redo	重做
+	Nothing to redo	没有可重做的操作
+	Cut	剪切
+	Copy	复制
+	Paste	粘贴
+	Select All	全选
+	Preferences...	偏好设置...
+	Sidebar	侧边栏
+	Button bar	按钮栏
+	None	无
+	Zoom In	放大
+	Zoom Out	缩小
+	Reset Zoom (100%)	重置缩放 (100%)
+	Interface Theme	界面主题
+	Language	语言
+	Reload	重新加载
+	Reset Layout	重置布局
+	Navigation Rail	导航栏
+	Quick View Row	快速查看行
+	Detail Panel	详情面板
+	Signals Dock	信号停靠栏
+	Status Bar	状态栏
+	Chat	聊天
+	LLM & Chat Settings...	LLM 与聊天设置...
+	Command Palette...	命令面板...
+	Keyboard Shortcuts...	键盘快捷键...
+	Getting Started...	入门...
+	Usage...	使用说明...
+	Tips & Tricks...	提示与技巧...
+	Common Pitfalls & Safety...	常见陷阱与安全...
+	Planned Extensions...	计划中的扩展...
+	Bundled Skills...	内置技能...
+	Project Files & Docs...	项目文件与文档...
+	Licenses & Notices...	许可证与声明...
+	About	关于
+	File	文件
+	Edit	编辑
+	View	视图
+	Window	窗口
+	Help	帮助
+	opened {path}	已打开 {path}
+	settings not saved: {error}	设置未保存：{error}
+	{label}: done	{label}：已完成
+	Every action of this app, with a form	此应用的所有操作，附带表单
+	Signals {waiting}/{rejected}!	信号 {waiting}/{rejected}！
+	Signals {waiting}	信号 {waiting}
+	Events from and to the other craft apps	来自其他 Craft 应用和发往其他 Craft 应用的事件
+	Signals {waiting} / {rejected} !	信号 {waiting} / {rejected} !
+	This app has no inbox tool.	此应用没有收件箱工具。
+	Result: {title}	结果：{title}
+	Please confirm	请确认
+	Cancel	取消
+	This window has no canvas.	此窗口没有画布。
+	This window has no undo stack.	此窗口没有撤销栈。
+	The focused text field handles this.	由当前聚焦的文本框处理。
+	Fit to Window	适应窗口
+	Toggle Grid	切换网格
+	Toggle Guides	切换参考线
+	Onion Skinning	洋葱皮
+	Dark	深色
+	Light	浅色
+	Reset Panel Layout	重置面板布局
+	This window does not dock panels.	此窗口不支持停靠面板。
+	Command Palette - {app}	命令面板 - {app}
+	Filter...	筛选...
+	Get Started	开始使用
+	Functions	功能
+	Usage (GUI, CLI & MCP)	使用说明（GUI、CLI 与 MCP）
+	Tips & Tricks	提示与技巧
+	Common Pitfalls & Safety	常见陷阱与安全
+	Planned Extensions	计划中的扩展
+	Bundled Skills	内置技能
+	Other Crafts	其他 Craft 应用
+	Project Files & Docs	项目文件与文档
+	This app lists no documents.	此应用没有列出任何文档。
+	not found:	未找到：
+	Choose a document on the left.	请在左侧选择一个文档。
+	You may use this software under the MIT license or the Apache License 2.0, at your option. Provided without warranty.	您可以自行选择按 MIT 许可证或 Apache License 2.0 使用本软件。不提供任何担保。
+	Third-party components	第三方组件
+	List was not generated at build time.	构建时未生成该列表。
+	Built	构建时间
+	License	许可证
+	Source	源代码
+	Copy source link	复制源代码链接
+	Copy version info	复制版本信息
+	Theme	主题
+	Saved in ui.json next to the database.	保存在数据库旁的 ui.json 中。
+	Keyboard Shortcuts	键盘快捷键
+	Help Center	帮助中心
+	Licenses & Notices	许可证与声明
+	Preferences	偏好设置
+	This app's HELP.md has no {title} section yet.	此应用的 HELP.md 中还没有“{title}”部分。
+	Version {version}	版本 {version}
+	{column}: click to expand	{column}：点击展开
+	Add here	在此添加
+	Not allowed: {reason}	不允许：{reason}
+	Blocked: {reason}	已阻止：{reason}
+	Open	打开
+	Move to	移动到
+	{field} is required	{field} 为必填项
+	{field}: whole number expected	{field}：需要整数
+	{field}: number expected	{field}：需要数字
+	Command palette	命令面板
+	< All commands	< 所有命令
+	Browse...	浏览...
+	clear	清除
+	Send null: removes the value	发送 null：移除该值
+	Type to search commands...	输入以搜索命令...
+	No command matches.	没有匹配的命令。
+	Raw JSON	原始 JSON
+	Standard Dark	标准深色
+	Standard Light	标准浅色
+	close	关闭
+	Ready	就绪
+	Switch light / dark	切换浅色 / 深色
+	Zoom: Ctrl + mouse wheel, Ctrl +/-; click to reset	缩放：Ctrl + 鼠标滚轮，Ctrl +/-；点击重置
+	Signals	信号
+	Refresh	刷新
+	Apply all {count} now	立即应用全部 {count} 项
+	Retry	重试
+	Put it back into the inbox; then apply	放回收件箱，然后应用
+	waiting at {app}	在 {app} 等待中
+	applied by {app}	已由 {app} 应用
+	Wiring	连接
+	Toggle Daylight Studio / Dark Cockpit Skin	切换 Daylight Studio / Dark Cockpit 皮肤
+	Skin: {skin}	皮肤：{skin}
+	Cycle DJCraft-inspired cockpit skin (also in LLM & Settings)	循环切换受 DJCraft 启发的驾驶舱皮肤（也可在 LLM 与设置中切换）
+	Cockpit Skin & Visuals (DJCraft Engine)	驾驶舱皮肤与视觉效果（DJCraft 引擎）
+	Choose a studio palette and card frame style. Daylight Studio keeps >= 7:1 contrast.	选择工作室配色和卡片边框样式。Daylight Studio 保持 >= 7:1 的对比度。
+	Card frame:	卡片边框：
+	Backdrop (DJCraft underlay):	背景（DJCraft 底层）：
+	Backdrop intensity:	背景强度：
+	Animate backdrop	背景动画
+	Animated backdrops repaint the central panel on a loop. Uncheck to freeze one still frame.	动画背景会循环重绘中央面板。取消勾选可冻结为静止画面。
+	Picking a palette also applies its recommended frame and backdrop.	选择配色时也会应用其推荐的边框和背景。
+	Clear	清除
+	Sort	排序
+	Waiting	等待中
+	Applied	已应用
+	Rejected	已拒绝
+	Sent	已发送
+	No dedicated Functions section in {app} HELP.md.	{app} 的 HELP.md 中没有专门的“功能”部分。

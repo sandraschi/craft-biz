@@ -1,0 +1,172 @@
+# Japanese (ja) catalog for craft-biz-ui, the shared widgets and shells of the back-office crafts.
+# Machine translation, unreviewed.
+# Columns, separated by a TAB:  context <TAB> English source text <TAB> translation
+#   context  usually empty. `{name}` placeholders must appear in both columns (in any order).
+#   escapes  \n  \t  \\  inside a column.
+# Same format as storytold/craft-i18n, so the file can move there unchanged.
+	General	一般
+	Command palette (same as Ctrl+K)	コマンドパレット (Ctrl+K と同じ)
+	Keyboard shortcuts (same as F1)	キーボードショートカット (F1 と同じ)
+	Zoom	ズーム
+	Close a dialog	ダイアログを閉じる
+	copied	コピーしました
+	Click into a text field first	先にテキスト欄をクリックしてください
+	All files	すべてのファイル
+	reloaded	再読み込みしました
+	Switch view	表示を切り替え
+	Actions	アクション
+	Search...	検索...
+	Commands  Ctrl+K	コマンド  Ctrl+K
+	Collapse or expand group	グループを折りたたむ/展開する
+	LLM & Chat Settings	LLM とチャットの設定
+	Open Database...	データベースを開く...
+	(empty)	(空)
+	Clear Recent Files	最近使ったファイルをクリア
+	Open Recent	最近使ったファイルを開く
+	Save	保存
+	Close	閉じる
+	Quit	終了
+	Undo	元に戻す
+	Nothing to undo	元に戻す操作はありません
+	Redo	やり直し
+	Nothing to redo	やり直す操作はありません
+	Cut	切り取り
+	Copy	コピー
+	Paste	貼り付け
+	Select All	すべて選択
+	Preferences...	環境設定...
+	Sidebar	サイドバー
+	Button bar	ボタンバー
+	None	なし
+	Zoom In	拡大
+	Zoom Out	縮小
+	Reset Zoom (100%)	ズームをリセット (100%)
+	Interface Theme	インターフェーステーマ
+	Language	言語
+	Reload	再読み込み
+	Reset Layout	レイアウトをリセット
+	Navigation Rail	ナビゲーションレール
+	Quick View Row	クイックビュー行
+	Detail Panel	詳細パネル
+	Signals Dock	シグナルドック
+	Status Bar	ステータスバー
+	Chat	チャット
+	LLM & Chat Settings...	LLM とチャットの設定...
+	Command Palette...	コマンドパレット...
+	Keyboard Shortcuts...	キーボードショートカット...
+	Getting Started...	はじめに...
+	Usage...	使い方...
+	Tips & Tricks...	ヒントとコツ...
+	Common Pitfalls & Safety...	よくある落とし穴と安全性...
+	Planned Extensions...	予定している拡張機能...
+	Bundled Skills...	同梱スキル...
+	Project Files & Docs...	プロジェクトのファイルとドキュメント...
+	Licenses & Notices...	ライセンスと通知...
+	About	バージョン情報
+	File	ファイル
+	Edit	編集
+	View	表示
+	Window	ウィンドウ
+	Help	ヘルプ
+	opened {path}	{path} を開きました
+	settings not saved: {error}	設定を保存できませんでした: {error}
+	{label}: done	{label}: 完了
+	Every action of this app, with a form	このアプリのすべてのアクション (フォーム付き)
+	Signals {waiting}/{rejected}!	シグナル {waiting}/{rejected}!
+	Signals {waiting}	シグナル {waiting}
+	Events from and to the other craft apps	他の Craft アプリとの間のイベント
+	Signals {waiting} / {rejected} !	シグナル {waiting} / {rejected} !
+	This app has no inbox tool.	このアプリには受信箱ツールがありません。
+	Result: {title}	結果: {title}
+	Please confirm	確認してください
+	Cancel	キャンセル
+	This window has no canvas.	このウィンドウにはキャンバスがありません。
+	This window has no undo stack.	このウィンドウには元に戻す履歴がありません。
+	The focused text field handles this.	これはフォーカス中のテキスト欄が処理します。
+	Fit to Window	ウィンドウに合わせる
+	Toggle Grid	グリッドの表示切り替え
+	Toggle Guides	ガイドの表示切り替え
+	Onion Skinning	オニオンスキン
+	Dark	ダーク
+	Light	ライト
+	Reset Panel Layout	パネルレイアウトをリセット
+	This window does not dock panels.	このウィンドウではパネルをドッキングできません。
+	Command Palette - {app}	コマンドパレット - {app}
+	Filter...	絞り込み...
+	Get Started	はじめに
+	Functions	機能
+	Usage (GUI, CLI & MCP)	使い方 (GUI、CLI、MCP)
+	Tips & Tricks	ヒントとコツ
+	Common Pitfalls & Safety	よくある落とし穴と安全性
+	Planned Extensions	予定している拡張機能
+	Bundled Skills	同梱スキル
+	Other Crafts	その他の Craft
+	Project Files & Docs	プロジェクトのファイルとドキュメント
+	This app lists no documents.	このアプリにはドキュメントがありません。
+	not found:	見つかりません:
+	Choose a document on the left.	左側でドキュメントを選択してください。
+	You may use this software under the MIT license or the Apache License 2.0, at your option. Provided without warranty.	本ソフトウェアは、MIT ライセンスまたは Apache License 2.0 のいずれかを選択して利用できます。無保証で提供されます。
+	Third-party components	サードパーティコンポーネント
+	List was not generated at build time.	一覧はビルド時に生成されませんでした。
+	Built	ビルド日
+	License	ライセンス
+	Source	ソース
+	Copy source link	ソースのリンクをコピー
+	Copy version info	バージョン情報をコピー
+	Theme	テーマ
+	Saved in ui.json next to the database.	データベースと同じ場所の ui.json に保存されます。
+	Keyboard Shortcuts	キーボードショートカット
+	Help Center	ヘルプセンター
+	Licenses & Notices	ライセンスと通知
+	Preferences	環境設定
+	This app's HELP.md has no {title} section yet.	このアプリの HELP.md には {title} のセクションがまだありません。
+	Version {version}	バージョン {version}
+	{column}: click to expand	{column}: クリックして展開
+	Add here	ここに追加
+	Not allowed: {reason}	許可されていません: {reason}
+	Blocked: {reason}	ブロックされました: {reason}
+	Open	開く
+	Move to	移動先
+	{field} is required	{field} は必須です
+	{field}: whole number expected	{field}: 整数を入力してください
+	{field}: number expected	{field}: 数値を入力してください
+	Command palette	コマンドパレット
+	< All commands	< すべてのコマンド
+	Browse...	参照...
+	clear	クリア
+	Send null: removes the value	null を送信: 値を削除します
+	Type to search commands...	入力してコマンドを検索...
+	No command matches.	一致するコマンドはありません。
+	Raw JSON	生の JSON
+	Standard Dark	標準ダーク
+	Standard Light	標準ライト
+	close	閉じる
+	Ready	準備完了
+	Switch light / dark	ライト/ダークを切り替え
+	Zoom: Ctrl + mouse wheel, Ctrl +/-; click to reset	ズーム: Ctrl + マウスホイール、Ctrl +/-、クリックでリセット
+	Signals	シグナル
+	Refresh	更新
+	Apply all {count} now	{count} 件すべてを今すぐ適用
+	Retry	再試行
+	Put it back into the inbox; then apply	受信箱に戻してから適用
+	waiting at {app}	{app} で待機中
+	applied by {app}	{app} が適用済み
+	Wiring	配線
+	Toggle Daylight Studio / Dark Cockpit Skin	Daylight Studio / Dark Cockpit スキンを切り替え
+	Skin: {skin}	スキン: {skin}
+	Cycle DJCraft-inspired cockpit skin (also in LLM & Settings)	DJCraft 風コックピットスキンを順に切り替え (LLM と設定にもあります)
+	Cockpit Skin & Visuals (DJCraft Engine)	コックピットスキンとビジュアル (DJCraft Engine)
+	Choose a studio palette and card frame style. Daylight Studio keeps >= 7:1 contrast.	スタジオパレットとカードフレームのスタイルを選択します。Daylight Studio は 7:1 以上のコントラストを保ちます。
+	Card frame:	カードフレーム:
+	Backdrop (DJCraft underlay):	背景 (DJCraft アンダーレイ):
+	Backdrop intensity:	背景の強さ:
+	Animate backdrop	背景をアニメーションにする
+	Animated backdrops repaint the central panel on a loop. Uncheck to freeze one still frame.	アニメーション背景は中央パネルを繰り返し再描画します。チェックを外すと静止画 1 コマに固定されます。
+	Picking a palette also applies its recommended frame and backdrop.	パレットを選ぶと、推奨のフレームと背景も適用されます。
+	Clear	クリア
+	Sort	並べ替え
+	Waiting	待機中
+	Applied	適用済み
+	Rejected	却下
+	Sent	送信済み
+	No dedicated Functions section in {app} HELP.md.	{app} の HELP.md には専用の「機能」セクションがありません。

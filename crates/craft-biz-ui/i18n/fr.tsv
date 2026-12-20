@@ -1,0 +1,172 @@
+# Francais (fr) catalog for craft-biz-ui, the shared widgets and shells of the back-office crafts.
+# Machine translation, unreviewed.
+# Columns, separated by a TAB:  context <TAB> English source text <TAB> translation
+#   context  usually empty. `{name}` placeholders must appear in both columns (in any order).
+#   escapes  \n  \t  \\  inside a column.
+# Same format as storytold/craft-i18n, so the file can move there unchanged.
+	General	Général
+	Command palette (same as Ctrl+K)	Palette de commandes (identique à Ctrl+K)
+	Keyboard shortcuts (same as F1)	Raccourcis clavier (identique à F1)
+	Zoom	Zoom
+	Close a dialog	Fermer une boîte de dialogue
+	copied	copié
+	Click into a text field first	Cliquez d'abord dans un champ de texte
+	All files	Tous les fichiers
+	reloaded	rechargé
+	Switch view	Changer de vue
+	Actions	Actions
+	Search...	Rechercher...
+	Commands  Ctrl+K	Commandes  Ctrl+K
+	Collapse or expand group	Réduire ou développer le groupe
+	LLM & Chat Settings	Paramètres LLM et chat
+	Open Database...	Ouvrir la base de données...
+	(empty)	(vide)
+	Clear Recent Files	Effacer les fichiers récents
+	Open Recent	Ouvrir récent
+	Save	Enregistrer
+	Close	Fermer
+	Quit	Quitter
+	Undo	Annuler
+	Nothing to undo	Rien à annuler
+	Redo	Rétablir
+	Nothing to redo	Rien à rétablir
+	Cut	Couper
+	Copy	Copier
+	Paste	Coller
+	Select All	Tout sélectionner
+	Preferences...	Préférences...
+	Sidebar	Barre latérale
+	Button bar	Barre de boutons
+	None	Aucun
+	Zoom In	Zoom avant
+	Zoom Out	Zoom arrière
+	Reset Zoom (100%)	Réinitialiser le zoom (100%)
+	Interface Theme	Thème de l'interface
+	Language	Langue
+	Reload	Recharger
+	Reset Layout	Réinitialiser la disposition
+	Navigation Rail	Rail de navigation
+	Quick View Row	Ligne d'aperçu rapide
+	Detail Panel	Panneau de détails
+	Signals Dock	Dock des signaux
+	Status Bar	Barre d'état
+	Chat	Chat
+	LLM & Chat Settings...	Paramètres LLM et chat...
+	Command Palette...	Palette de commandes...
+	Keyboard Shortcuts...	Raccourcis clavier...
+	Getting Started...	Prise en main...
+	Usage...	Utilisation...
+	Tips & Tricks...	Trucs et astuces...
+	Common Pitfalls & Safety...	Pièges courants et sécurité...
+	Planned Extensions...	Extensions prévues...
+	Bundled Skills...	Compétences incluses...
+	Project Files & Docs...	Fichiers et documents du projet...
+	Licenses & Notices...	Licences et mentions légales...
+	About	À propos
+	File	Fichier
+	Edit	Édition
+	View	Affichage
+	Window	Fenêtre
+	Help	Aide
+	opened {path}	{path} ouvert
+	settings not saved: {error}	paramètres non enregistrés : {error}
+	{label}: done	{label} : terminé
+	Every action of this app, with a form	Toutes les actions de cette application, avec un formulaire
+	Signals {waiting}/{rejected}!	Signaux {waiting}/{rejected} !
+	Signals {waiting}	Signaux {waiting}
+	Events from and to the other craft apps	Événements depuis et vers les autres applications Craft
+	Signals {waiting} / {rejected} !	Signaux {waiting} / {rejected} !
+	This app has no inbox tool.	Cette application n'a pas d'outil de boîte de réception.
+	Result: {title}	Résultat : {title}
+	Please confirm	Veuillez confirmer
+	Cancel	Annuler
+	This window has no canvas.	Cette fenêtre n'a pas de canevas.
+	This window has no undo stack.	Cette fenêtre n'a pas d'historique d'annulation.
+	The focused text field handles this.	Le champ de texte actif s'en charge.
+	Fit to Window	Ajuster à la fenêtre
+	Toggle Grid	Afficher/masquer la grille
+	Toggle Guides	Afficher/masquer les repères
+	Onion Skinning	Pelure d'oignon
+	Dark	Sombre
+	Light	Clair
+	Reset Panel Layout	Réinitialiser la disposition des panneaux
+	This window does not dock panels.	Cette fenêtre n'ancre pas de panneaux.
+	Command Palette - {app}	Palette de commandes - {app}
+	Filter...	Filtrer...
+	Get Started	Prise en main
+	Functions	Fonctions
+	Usage (GUI, CLI & MCP)	Utilisation (GUI, CLI et MCP)
+	Tips & Tricks	Trucs et astuces
+	Common Pitfalls & Safety	Pièges courants et sécurité
+	Planned Extensions	Extensions prévues
+	Bundled Skills	Compétences incluses
+	Other Crafts	Autres applications Craft
+	Project Files & Docs	Fichiers et documents du projet
+	This app lists no documents.	Cette application ne liste aucun document.
+	not found:	introuvable :
+	Choose a document on the left.	Choisissez un document à gauche.
+	You may use this software under the MIT license or the Apache License 2.0, at your option. Provided without warranty.	Vous pouvez utiliser ce logiciel sous licence MIT ou sous licence Apache 2.0, à votre choix. Fourni sans garantie.
+	Third-party components	Composants tiers
+	List was not generated at build time.	La liste n'a pas été générée lors de la compilation.
+	Built	Compilé
+	License	Licence
+	Source	Source
+	Copy source link	Copier le lien de la source
+	Copy version info	Copier les informations de version
+	Theme	Thème
+	Saved in ui.json next to the database.	Enregistré dans ui.json à côté de la base de données.
+	Keyboard Shortcuts	Raccourcis clavier
+	Help Center	Centre d'aide
+	Licenses & Notices	Licences et mentions légales
+	Preferences	Préférences
+	This app's HELP.md has no {title} section yet.	Le fichier HELP.md de cette application n'a pas encore de section {title}.
+	Version {version}	Version {version}
+	{column}: click to expand	{column} : cliquer pour développer
+	Add here	Ajouter ici
+	Not allowed: {reason}	Non autorisé : {reason}
+	Blocked: {reason}	Bloqué : {reason}
+	Open	Ouvrir
+	Move to	Déplacer vers
+	{field} is required	{field} est obligatoire
+	{field}: whole number expected	{field} : nombre entier attendu
+	{field}: number expected	{field} : nombre attendu
+	Command palette	Palette de commandes
+	< All commands	< Toutes les commandes
+	Browse...	Parcourir...
+	clear	effacer
+	Send null: removes the value	Envoyer null : supprime la valeur
+	Type to search commands...	Saisissez pour rechercher des commandes...
+	No command matches.	Aucune commande correspondante.
+	Raw JSON	JSON brut
+	Standard Dark	Standard sombre
+	Standard Light	Standard clair
+	close	fermer
+	Ready	Prêt
+	Switch light / dark	Basculer clair / sombre
+	Zoom: Ctrl + mouse wheel, Ctrl +/-; click to reset	Zoom : Ctrl + molette de la souris, Ctrl +/- ; cliquer pour réinitialiser
+	Signals	Signaux
+	Refresh	Actualiser
+	Apply all {count} now	Appliquer les {count} maintenant
+	Retry	Réessayer
+	Put it back into the inbox; then apply	Remettre dans la boîte de réception, puis appliquer
+	waiting at {app}	en attente chez {app}
+	applied by {app}	appliqué par {app}
+	Wiring	Câblage
+	Toggle Daylight Studio / Dark Cockpit Skin	Basculer entre l'habillage Daylight Studio et Dark Cockpit
+	Skin: {skin}	Habillage : {skin}
+	Cycle DJCraft-inspired cockpit skin (also in LLM & Settings)	Parcourir les habillages cockpit inspirés de DJCraft (aussi dans LLM et paramètres)
+	Cockpit Skin & Visuals (DJCraft Engine)	Habillage cockpit et visuels (moteur DJCraft)
+	Choose a studio palette and card frame style. Daylight Studio keeps >= 7:1 contrast.	Choisissez une palette de studio et un style de cadre de carte. Daylight Studio conserve un contraste >= 7:1.
+	Card frame:	Cadre de carte :
+	Backdrop (DJCraft underlay):	Arrière-plan (fond DJCraft) :
+	Backdrop intensity:	Intensité de l'arrière-plan :
+	Animate backdrop	Animer l'arrière-plan
+	Animated backdrops repaint the central panel on a loop. Uncheck to freeze one still frame.	Les arrière-plans animés redessinent le panneau central en boucle. Décochez pour figer une image fixe.
+	Picking a palette also applies its recommended frame and backdrop.	Choisir une palette applique aussi son cadre et son arrière-plan recommandés.
+	Clear	Effacer
+	Sort	Trier
+	Waiting	En attente
+	Applied	Appliqué
+	Rejected	Rejeté
+	Sent	Envoyé
+	No dedicated Functions section in {app} HELP.md.	Aucune section Fonctions dédiée dans le fichier HELP.md de {app}.

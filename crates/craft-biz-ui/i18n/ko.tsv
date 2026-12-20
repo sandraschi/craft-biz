@@ -1,0 +1,172 @@
+# Korean (ko) catalog for craft-biz-ui, the shared widgets and shells of the back-office crafts.
+# Machine translation, unreviewed.
+# Columns, separated by a TAB:  context <TAB> English source text <TAB> translation
+#   context  usually empty. `{name}` placeholders must appear in both columns (in any order).
+#   escapes  \n  \t  \\  inside a column.
+# Same format as storytold/craft-i18n, so the file can move there unchanged.
+	General	일반
+	Command palette (same as Ctrl+K)	명령 팔레트 (Ctrl+K와 동일)
+	Keyboard shortcuts (same as F1)	키보드 단축키 (F1과 동일)
+	Zoom	확대/축소
+	Close a dialog	대화 상자 닫기
+	copied	복사됨
+	Click into a text field first	먼저 텍스트 필드를 클릭하세요
+	All files	모든 파일
+	reloaded	다시 로드됨
+	Switch view	보기 전환
+	Actions	동작
+	Search...	검색...
+	Commands  Ctrl+K	명령  Ctrl+K
+	Collapse or expand group	그룹 접기 또는 펼치기
+	LLM & Chat Settings	LLM 및 채팅 설정
+	Open Database...	데이터베이스 열기...
+	(empty)	(비어 있음)
+	Clear Recent Files	최근 파일 지우기
+	Open Recent	최근 항목 열기
+	Save	저장
+	Close	닫기
+	Quit	종료
+	Undo	실행 취소
+	Nothing to undo	실행 취소할 항목이 없습니다
+	Redo	다시 실행
+	Nothing to redo	다시 실행할 항목이 없습니다
+	Cut	잘라내기
+	Copy	복사
+	Paste	붙여넣기
+	Select All	모두 선택
+	Preferences...	환경설정...
+	Sidebar	사이드바
+	Button bar	버튼 바
+	None	없음
+	Zoom In	확대
+	Zoom Out	축소
+	Reset Zoom (100%)	확대/축소 초기화 (100%)
+	Interface Theme	인터페이스 테마
+	Language	언어
+	Reload	다시 로드
+	Reset Layout	레이아웃 초기화
+	Navigation Rail	탐색 레일
+	Quick View Row	빠른 보기 행
+	Detail Panel	세부 정보 패널
+	Signals Dock	시그널 도크
+	Status Bar	상태 표시줄
+	Chat	채팅
+	LLM & Chat Settings...	LLM 및 채팅 설정...
+	Command Palette...	명령 팔레트...
+	Keyboard Shortcuts...	키보드 단축키...
+	Getting Started...	시작하기...
+	Usage...	사용법...
+	Tips & Tricks...	팁과 요령...
+	Common Pitfalls & Safety...	흔한 실수와 안전...
+	Planned Extensions...	계획된 확장 기능...
+	Bundled Skills...	번들 스킬...
+	Project Files & Docs...	프로젝트 파일 및 문서...
+	Licenses & Notices...	라이선스 및 고지...
+	About	정보
+	File	파일
+	Edit	편집
+	View	보기
+	Window	창
+	Help	도움말
+	opened {path}	{path} 열림
+	settings not saved: {error}	설정이 저장되지 않음: {error}
+	{label}: done	{label}: 완료
+	Every action of this app, with a form	이 앱의 모든 동작, 양식 포함
+	Signals {waiting}/{rejected}!	시그널 {waiting}/{rejected}!
+	Signals {waiting}	시그널 {waiting}
+	Events from and to the other craft apps	다른 Craft 앱과 주고받는 이벤트
+	Signals {waiting} / {rejected} !	시그널 {waiting} / {rejected} !
+	This app has no inbox tool.	이 앱에는 수신함 도구가 없습니다.
+	Result: {title}	결과: {title}
+	Please confirm	확인해 주세요
+	Cancel	취소
+	This window has no canvas.	이 창에는 캔버스가 없습니다.
+	This window has no undo stack.	이 창에는 실행 취소 기록이 없습니다.
+	The focused text field handles this.	포커스된 텍스트 필드에서 처리합니다.
+	Fit to Window	창에 맞추기
+	Toggle Grid	격자 표시 전환
+	Toggle Guides	안내선 표시 전환
+	Onion Skinning	어니언 스키닝
+	Dark	어둡게
+	Light	밝게
+	Reset Panel Layout	패널 레이아웃 초기화
+	This window does not dock panels.	이 창은 패널을 도킹하지 않습니다.
+	Command Palette - {app}	명령 팔레트 - {app}
+	Filter...	필터...
+	Get Started	시작하기
+	Functions	기능
+	Usage (GUI, CLI & MCP)	사용법 (GUI, CLI 및 MCP)
+	Tips & Tricks	팁과 요령
+	Common Pitfalls & Safety	흔한 실수와 안전
+	Planned Extensions	계획된 확장 기능
+	Bundled Skills	번들 스킬
+	Other Crafts	다른 Craft 앱
+	Project Files & Docs	프로젝트 파일 및 문서
+	This app lists no documents.	이 앱에는 문서 목록이 없습니다.
+	not found:	찾을 수 없음:
+	Choose a document on the left.	왼쪽에서 문서를 선택하세요.
+	You may use this software under the MIT license or the Apache License 2.0, at your option. Provided without warranty.	이 소프트웨어는 MIT 라이선스 또는 Apache License 2.0 중 원하는 쪽에 따라 사용할 수 있습니다. 보증 없이 제공됩니다.
+	Third-party components	서드파티 구성 요소
+	List was not generated at build time.	빌드 시 목록이 생성되지 않았습니다.
+	Built	빌드 날짜
+	License	라이선스
+	Source	소스
+	Copy source link	소스 링크 복사
+	Copy version info	버전 정보 복사
+	Theme	테마
+	Saved in ui.json next to the database.	데이터베이스 옆의 ui.json에 저장됩니다.
+	Keyboard Shortcuts	키보드 단축키
+	Help Center	도움말 센터
+	Licenses & Notices	라이선스 및 고지
+	Preferences	환경설정
+	This app's HELP.md has no {title} section yet.	이 앱의 HELP.md에는 아직 {title} 섹션이 없습니다.
+	Version {version}	버전 {version}
+	{column}: click to expand	{column}: 클릭하여 펼치기
+	Add here	여기에 추가
+	Not allowed: {reason}	허용되지 않음: {reason}
+	Blocked: {reason}	차단됨: {reason}
+	Open	열기
+	Move to	이동
+	{field} is required	{field} 항목은 필수입니다
+	{field}: whole number expected	{field}: 정수를 입력해야 합니다
+	{field}: number expected	{field}: 숫자를 입력해야 합니다
+	Command palette	명령 팔레트
+	< All commands	< 모든 명령
+	Browse...	찾아보기...
+	clear	지우기
+	Send null: removes the value	null 보내기: 값을 제거합니다
+	Type to search commands...	입력하여 명령 검색...
+	No command matches.	일치하는 명령이 없습니다.
+	Raw JSON	원시 JSON
+	Standard Dark	표준 어두운 테마
+	Standard Light	표준 밝은 테마
+	close	닫기
+	Ready	준비됨
+	Switch light / dark	밝은 테마 / 어두운 테마 전환
+	Zoom: Ctrl + mouse wheel, Ctrl +/-; click to reset	확대/축소: Ctrl + 마우스 휠, Ctrl +/-; 클릭하여 초기화
+	Signals	시그널
+	Refresh	새로 고침
+	Apply all {count} now	{count}개 모두 지금 적용
+	Retry	다시 시도
+	Put it back into the inbox; then apply	수신함에 다시 넣은 다음 적용합니다
+	waiting at {app}	{app}에서 대기 중
+	applied by {app}	{app}에서 적용됨
+	Wiring	연결
+	Toggle Daylight Studio / Dark Cockpit Skin	Daylight Studio / Dark Cockpit 스킨 전환
+	Skin: {skin}	스킨: {skin}
+	Cycle DJCraft-inspired cockpit skin (also in LLM & Settings)	DJCraft 스타일 콕핏 스킨 순환 (LLM 및 설정에도 있음)
+	Cockpit Skin & Visuals (DJCraft Engine)	콕핏 스킨 및 비주얼 (DJCraft Engine)
+	Choose a studio palette and card frame style. Daylight Studio keeps >= 7:1 contrast.	스튜디오 팔레트와 카드 프레임 스타일을 선택하세요. Daylight Studio는 7:1 이상의 대비를 유지합니다.
+	Card frame:	카드 프레임:
+	Backdrop (DJCraft underlay):	배경 (DJCraft 언더레이):
+	Backdrop intensity:	배경 강도:
+	Animate backdrop	배경 애니메이션
+	Animated backdrops repaint the central panel on a loop. Uncheck to freeze one still frame.	애니메이션 배경은 중앙 패널을 반복해서 다시 그립니다. 체크를 해제하면 정지 프레임 하나로 고정됩니다.
+	Picking a palette also applies its recommended frame and backdrop.	팔레트를 선택하면 권장 프레임과 배경도 함께 적용됩니다.
+	Clear	지우기
+	Sort	정렬
+	Waiting	대기 중
+	Applied	적용됨
+	Rejected	거부됨
+	Sent	전송됨
+	No dedicated Functions section in {app} HELP.md.	{app} HELP.md에 전용 기능 섹션이 없습니다.
