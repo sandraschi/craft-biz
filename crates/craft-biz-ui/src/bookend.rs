@@ -214,7 +214,7 @@ fn it_pick(it: &Item) -> Option<Picked> {
 /// The bar a window would draw for this spec.
 pub fn menus(spec: &Spec<'_>) -> Vec<Menu> {
     let de = spec.lang_de;
-    let t = |a: &str, b: &str| if de { a.to_string() } else { b.to_string() };
+    let t = |a: &str, b: &str| crate::catalog::pick_string(a, b);
     let cmd = Modifiers::COMMAND;
     let cmd_shift = Modifiers::COMMAND | Modifiers::SHIFT;
     let no_canvas = t(
@@ -408,7 +408,7 @@ pub fn t<'a>(de: bool, german: &'a str, english: &'a str) -> &'a str {
     if de {
         german
     } else {
-        english
+        crate::catalog::OWN.tr_code(crate::catalog::locale(), english)
     }
 }
 

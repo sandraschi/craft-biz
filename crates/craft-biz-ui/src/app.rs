@@ -115,7 +115,7 @@ impl Frame {
         if self.lang_de {
             de
         } else {
-            en
+            crate::catalog::OWN.tr_code(crate::catalog::locale(), en)
         }
     }
     /// Run a tool after this frame; toast + reload afterwards.
@@ -564,6 +564,11 @@ impl<A: SuiteApp> Shell<A> {
         self.settings.lang = if de { "de" } else { "en" }.into();
     }
 
+    /// Set the interface locale (see [`crate::catalog::normalize`]).
+    pub fn set_lang(&mut self, code: &str) {
+        self.settings.lang = crate::catalog::normalize(code).into();
+    }
+
     pub fn set_search(&mut self, query: &str) {
         self.search.clear();
         self.search.push_str(query);
@@ -579,11 +584,7 @@ impl<A: SuiteApp> Shell<A> {
             self.settings.dark = !k.is_light();
         }
         if let Some(l) = &a.lang {
-            self.settings.lang = if l.starts_with("en") {
-                "en".into()
-            } else {
-                "de".into()
-            };
+            self.settings.lang = crate::catalog::normalize(l).into();
         }
         if let Some(z) = a.zoom {
             self.settings.zoom = z.clamp(shell::ZOOM_MIN, shell::ZOOM_MAX);
@@ -591,7 +592,7 @@ impl<A: SuiteApp> Shell<A> {
         if let Some(v) = a.view {
             self.view = v;
         }
-        self.app.set_lang(self.settings.lang != "en");
+        self.app.set_lang(self.settings.lang == "de");
         self.shot = a.screenshot.clone().map(Shot::new);
         if let Some(k) = &a.select {
             self.app.select(k);
@@ -658,9 +659,9 @@ impl<A: SuiteApp> Shell<A> {
         self.build_menus(&f, &self.app.nav(&f), false)
     }
 
-    fn frame(&self) -> Frame {
+    pub(crate) fn frame(&self) -> Frame {
         Frame {
-            lang_de: self.settings.lang != "en",
+            lang_de: self.settings.lang == "de",
             dark: self.settings.dark,
             calls: Vec::new(),
             forms: Vec::new(),
@@ -674,7 +675,7 @@ impl<A: SuiteApp> Shell<A> {
     /// File, Edit, View, app menus, Window, Help.
     fn build_menus(&self, f: &Frame, _nav: &[NavEntry], text_focus: bool) -> Vec<Menu> {
         let de = f.lang_de;
-        let t = |a: &str, b: &str| if de { a.to_string() } else { b.to_string() };
+        let t = |a: &str, b: &str| crate::catalog::pick_string(a, b);
         let am = self.app.menus(f);
         let cmd = Modifiers::COMMAND;
         let cmd_shift = Modifiers::COMMAND | Modifiers::SHIFT;
@@ -782,10 +783,16 @@ impl<A: SuiteApp> Shell<A> {
             am.theme
         };
         let language_items = if am.language.is_empty() {
-            vec![
-                Item::action("Deutsch", "shell.lang_de").checked(de),
-                Item::action("English", "shell.lang_en").checked(!de),
-            ]
+            crate::catalog::offered()
+                .into_iter()
+                .map(|code| {
+                    Item::action(
+                        crate::catalog::display_name(code),
+                        &format!("shell.lang_{code}"),
+                    )
+                    .checked(self.settings.lang == code)
+                })
+                .collect()
         } else {
             am.language
         };
@@ -936,32 +943,20 @@ impl<A: SuiteApp> Shell<A> {
         for m in &menus {
             walk(&fmt, &m.title, &m.items, &mut rows);
         }
-        let g = if de { "Allgemein" } else { "General" };
+        let g = crate::catalog::pick("Allgemein", "General");
         for (k, w) in [
             (
                 "Ctrl+Shift+P",
-                if de {
-                    "Befehle (wie Ctrl+K)"
-                } else {
-                    "Command palette (same as Ctrl+K)"
-                },
+                crate::catalog::pick("Befehle (wie Ctrl+K)", "Command palette (same as Ctrl+K)"),
             ),
             (
                 "Ctrl+/",
-                if de {
-                    "Tastenkürzel (wie F1)"
-                } else {
-                    "Keyboard shortcuts (same as F1)"
-                },
+                crate::catalog::pick("Tastenkürzel (wie F1)", "Keyboard shortcuts (same as F1)"),
             ),
-            ("Ctrl+Mouse wheel", if de { "Zoomen" } else { "Zoom" }),
+            ("Ctrl+Mouse wheel", crate::catalog::pick("Zoomen", "Zoom")),
             (
                 "Esc",
-                if de {
-                    "Dialog schließen"
-                } else {
-                    "Close a dialog"
-                },
+                crate::catalog::pick("Dialog schließen", "Close a dialog"),
             ),
         ] {
             rows.push((g.to_string(), k.to_string(), w.to_string()));
@@ -1001,20 +996,18 @@ impl<A: SuiteApp> Shell<A> {
             ctx.request_repaint();
             return;
         }
-        let de = self.settings.lang != "en";
         if op == EditOp::Copy {
             if let Some(text) = self.app.copy_text(self.view) {
                 ctx.copy_text(text);
-                self.toasts.ok(if de { "kopiert" } else { "copied" });
+                self.toasts.ok(crate::catalog::pick("kopiert", "copied"));
                 return;
             }
         }
         self.toasts.push(
-            if de {
-                "Zuerst ein Textfeld anklicken"
-            } else {
-                "Click into a text field first"
-            },
+            crate::catalog::pick(
+                "Zuerst ein Textfeld anklicken",
+                "Click into a text field first",
+            ),
             Tone::Neutral,
         );
     }
@@ -1042,7 +1035,6 @@ impl<A: SuiteApp> Shell<A> {
     }
 
     fn shell_action(&mut self, ctx: &Context, id: &str, f: &mut Frame) {
-        let de = f.lang_de;
         let mut layout_changed = false;
         match id {
             "quit" => ctx.send_viewport_cmd(egui::ViewportCommand::Close),
@@ -1063,7 +1055,7 @@ impl<A: SuiteApp> Shell<A> {
             "open_db" => {
                 let mut dlg = rfd::FileDialog::new()
                     .add_filter("SQLite", &["db", "sqlite", "sqlite3"])
-                    .add_filter(if de { "Alle Dateien" } else { "All files" }, &["*"]);
+                    .add_filter(crate::catalog::pick("Alle Dateien", "All files"), &["*"]);
                 if let Some(dir) = self.db.as_deref().and_then(Path::parent) {
                     dlg = dlg.set_directory(dir);
                 }
@@ -1120,13 +1112,15 @@ impl<A: SuiteApp> Shell<A> {
                     self.save_settings();
                 }
             }
-            "lang_de" | "lang_en" => {
-                self.settings.lang = if id == "lang_de" { "de" } else { "en" }.into();
+            lang if lang.starts_with("lang_") => {
+                self.settings.lang = crate::catalog::normalize(&lang["lang_".len()..]).into();
                 self.save_settings();
             }
             "reload" => {
                 match self.app.reload() {
-                    Ok(()) => self.toasts.ok(if de { "neu geladen" } else { "reloaded" }),
+                    Ok(()) => self
+                        .toasts
+                        .ok(crate::catalog::pick("neu geladen", "reloaded")),
                     Err(e) => self.toasts.err(e),
                 }
                 self.dock.refresh(self.app.bus(), self.app.id(), true);
@@ -1258,7 +1252,7 @@ impl<A: SuiteApp> Shell<A> {
         if self.embedded {
             self.settings.dark = ui.visuals().dark_mode;
         }
-        crate::catalog::set_german(self.settings.lang != "en");
+        crate::catalog::set_locale(&self.settings.lang);
         let ctx = ui.ctx().clone();
         if !self.installed && !self.embedded {
             shell::install(&ctx, &self.settings);
@@ -1271,7 +1265,7 @@ impl<A: SuiteApp> Shell<A> {
         if self.help.is_open() && ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape)) {
             self.help.open = None;
         }
-        self.app.set_lang(self.settings.lang != "en");
+        self.app.set_lang(self.settings.lang == "de");
         if !self.embedded {
             self.palette.handle_shortcut(&ctx);
         }
@@ -1373,11 +1367,10 @@ impl<A: SuiteApp> Shell<A> {
                             let label = format!("{}  {}", n.icon, n.label);
                             if ui
                                 .selectable_label(nav_target(n, i) == self.view, label)
-                                .on_hover_text(if f.lang_de {
-                                    "Ansicht wechseln"
-                                } else {
-                                    "Switch view"
-                                })
+                                .on_hover_text(crate::catalog::pick(
+                                    "Ansicht wechseln",
+                                    "Switch view",
+                                ))
                                 .automation_id(&format!("nav.{}", nav_target(n, i)))
                                 .clicked()
                             {
@@ -1392,7 +1385,6 @@ impl<A: SuiteApp> Shell<A> {
             let (waiting, rejected) = self.dock.counts();
             let mut open_palette = false;
             let mut toggle_dock = false;
-            let lang_de = f.lang_de;
             let dark = ui.visuals().dark_mode;
 
             ui.horizontal_wrapped(|ui| {
@@ -1421,7 +1413,7 @@ impl<A: SuiteApp> Shell<A> {
             ui.horizontal_wrapped(|ui| {
                 self.app.top_actions(ui, &mut f);
                 if ui
-                    .button(if lang_de { "Aktionen" } else { "Actions" })
+                    .button(crate::catalog::pick("Aktionen", "Actions"))
                     .on_hover_text(crate::catalog::tr("Every action of this app, with a form"))
                     .automation_id("shell.actions")
                     .clicked()
@@ -1484,7 +1476,6 @@ impl<A: SuiteApp> Shell<A> {
                     let tone = self.app.tone();
                     let mut open_palette = false;
                     let mut toggle_dock = false;
-                    let lang_de = f.lang_de;
                     let mut search = std::mem::take(&mut self.search);
                     shell::top_bar(
                         ui,
@@ -1493,7 +1484,7 @@ impl<A: SuiteApp> Shell<A> {
                         |ui| {
                             ui.add(
                                 egui::TextEdit::singleline(&mut search)
-                                    .hint_text(if lang_de { "Suchen..." } else { "Search..." })
+                                    .hint_text(crate::catalog::pick("Suchen...", "Search..."))
                                     .desired_width(280.0),
                             )
                             .automation_id("shell.search");
@@ -1531,11 +1522,7 @@ impl<A: SuiteApp> Shell<A> {
                                 toggle_dock = true;
                             }
                             if ui
-                                .button(if lang_de {
-                                    "Befehle  Ctrl+K"
-                                } else {
-                                    "Commands  Ctrl+K"
-                                })
+                                .button(crate::catalog::pick("Befehle  Ctrl+K", "Commands  Ctrl+K"))
                                 .on_hover_text(crate::catalog::tr(
                                     "Every action of this app, with a form",
                                 ))
@@ -1658,11 +1645,10 @@ impl<A: SuiteApp> Shell<A> {
                                     .automation_id(&crate::a11y::sanitize(&format!(
                                         "nav.group.{g}"
                                     )))
-                                    .on_hover_text(if f.lang_de {
-                                        "Gruppe ein- oder ausklappen"
-                                    } else {
-                                        "Collapse or expand group"
-                                    });
+                                    .on_hover_text(crate::catalog::pick(
+                                        "Gruppe ein- oder ausklappen",
+                                        "Collapse or expand group",
+                                    ));
                                 if header.clicked() {
                                     self.settings.toggle_nav_group(g);
                                     self.save_settings();
@@ -1764,11 +1750,10 @@ impl<A: SuiteApp> Shell<A> {
             let mut open = true;
             panel.poll(&ctx);
             let dark = self.settings.dark;
-            egui::Window::new(if f.lang_de {
-                "LLM- und Chat-Einstellungen"
-            } else {
-                "LLM & Chat Settings"
-            })
+            egui::Window::new(crate::catalog::pick(
+                "LLM- und Chat-Einstellungen",
+                "LLM & Chat Settings",
+            ))
             .open(&mut open)
             .default_size([640.0, 560.0])
             .show(&ctx, |ui| {
@@ -1841,14 +1826,16 @@ impl<A: SuiteApp> Shell<A> {
             if let Some(d) = ch.dark {
                 shell::set_dark(&ctx, &mut self.settings, d);
             }
-            if let Some(en) = ch.lang_en {
+            if let Some(code) = ch.lang {
+                self.settings.lang = code.into();
+            } else if let Some(en) = ch.lang_en {
                 self.settings.lang = if en { "en" } else { "de" }.into();
             }
             if let Some(z) = ch.zoom {
                 ctx.set_zoom_factor(z);
                 self.settings.zoom = z;
             }
-            if ch.dark.is_some() || ch.lang_en.is_some() || ch.zoom.is_some() {
+            if ch.dark.is_some() || ch.lang_en.is_some() || ch.lang.is_some() || ch.zoom.is_some() {
                 self.save_settings();
             }
         }
@@ -1949,8 +1936,9 @@ impl<A: SuiteApp> Shell<A> {
         let lang = self.settings.lang.clone();
         let mut out = serde_json::Map::new();
         let mut errors = Vec::new();
-        for l in ["de", "en"] {
+        for l in crate::catalog::offered() {
             self.settings.lang = l.into();
+            crate::catalog::set_locale(l);
             let menus = self.menus();
             let n_tools = menu::parity(&menus, &tools).map_err(|e| format!("[{l}] {e}"));
             let mut extra: Vec<String> = self
@@ -1987,6 +1975,7 @@ impl<A: SuiteApp> Shell<A> {
             }
         }
         self.settings.lang = lang;
+        crate::catalog::set_locale(&self.settings.lang);
         if errors.is_empty() {
             Ok(Value::Object(out))
         } else {

@@ -244,6 +244,9 @@ impl HelpState {
 pub struct PrefsChange {
     pub dark: Option<bool>,
     pub lang_en: Option<bool>,
+    /// The locale picked (one of [`crate::catalog::LOCALES`]); `lang_en` is
+    /// also set when it is de or en.
+    pub lang: Option<&'static str>,
     pub zoom: Option<f32>,
 }
 
@@ -345,12 +348,18 @@ pub fn show_center(
     zoom: f32,
 ) -> PrefsChange {
     let mut change = PrefsChange::default();
+    // `lang_de` decides German or not; another non-English locale stays.
+    if lang_de {
+        crate::catalog::set_locale("de");
+    } else if crate::catalog::german() {
+        crate::catalog::set_locale("en");
+    }
     let Some(d) = st.open else { return change };
     if ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape)) {
         st.open = None;
         return change;
     }
-    let t = |de: &'static str, en: &'static str| if lang_de { de } else { en };
+    let t = |de: &'static str, en: &'static str| crate::catalog::pick(de, en);
     let mut open = true;
     match d {
         Dialog::Shortcuts => {
@@ -360,7 +369,7 @@ pub fn show_center(
                 egui::vec2(560.0, 440.0),
             )
             .open(&mut open)
-            .show(ctx, |ui| shortcuts_ui(ui, st, shortcuts, lang_de));
+            .show(ctx, |ui| shortcuts_ui(ui, st, shortcuts));
         }
         Dialog::Docs => {
             let size = help_center_size(ctx);
@@ -382,7 +391,7 @@ pub fn show_center(
                 egui::vec2(640.0, 480.0),
             )
             .open(&mut open)
-            .show(ctx, |ui| licenses_ui(ui, st, info, lang_de));
+            .show(ctx, |ui| licenses_ui(ui, st, info));
         }
         Dialog::About => {
             window(
@@ -391,7 +400,7 @@ pub fn show_center(
                 egui::vec2(480.0, 300.0),
             )
             .open(&mut open)
-            .show(ctx, |ui| about_ui(ui, info, lang_de));
+            .show(ctx, |ui| about_ui(ui, info));
         }
         Dialog::Preferences => {
             window(
@@ -401,7 +410,7 @@ pub fn show_center(
             )
             .open(&mut open)
             .show(ctx, |ui| {
-                change = prefs_ui(ui, lang_de, dark, zoom);
+                change = prefs_ui(ui, dark, zoom);
             });
         }
     }
@@ -411,11 +420,11 @@ pub fn show_center(
     change
 }
 
-fn shortcuts_ui(ui: &mut Ui, st: &mut HelpState, rows: &[ShortcutRow], de: bool) {
+fn shortcuts_ui(ui: &mut Ui, st: &mut HelpState, rows: &[ShortcutRow]) {
     let tk = theme::current(ui.ctx());
     ui.add(
         egui::TextEdit::singleline(&mut st.filter)
-            .hint_text(if de { "Filtern..." } else { "Filter..." })
+            .hint_text(crate::catalog::pick("Filtern...", "Filter..."))
             .desired_width(f32::INFINITY),
     );
     ui.add_space(6.0);
@@ -457,66 +466,42 @@ fn help_center_ui(
     let mut tabs = vec![
         (
             HelpTab::GetStarted,
-            if de { "Erste Schritte" } else { "Get Started" },
+            crate::catalog::pick("Erste Schritte", "Get Started"),
         ),
         (
             HelpTab::Functions,
-            if de { "Funktionen" } else { "Functions" },
+            crate::catalog::pick("Funktionen", "Functions"),
         ),
         (
             HelpTab::Usage,
-            if de {
-                "Bedienung (GUI, CLI & MCP)"
-            } else {
-                "Usage (GUI, CLI & MCP)"
-            },
+            crate::catalog::pick("Bedienung (GUI, CLI & MCP)", "Usage (GUI, CLI & MCP)"),
         ),
         (
             HelpTab::TipsTricks,
-            if de {
-                "Tipps & Tricks"
-            } else {
-                "Tips & Tricks"
-            },
+            crate::catalog::pick("Tipps & Tricks", "Tips & Tricks"),
         ),
         (
             HelpTab::PitfallsSafety,
-            if de {
-                "Häufige Fehler & Sicherheit"
-            } else {
-                "Common Pitfalls & Safety"
-            },
+            crate::catalog::pick("Häufige Fehler & Sicherheit", "Common Pitfalls & Safety"),
         ),
         (
             HelpTab::PlannedExtensions,
-            if de {
-                "Geplante Erweiterungen"
-            } else {
-                "Planned Extensions"
-            },
+            crate::catalog::pick("Geplante Erweiterungen", "Planned Extensions"),
         ),
     ];
     if !skills.is_empty() {
         tabs.push((
             HelpTab::Skills,
-            if de {
-                "Mitgelieferte Skills"
-            } else {
-                "Bundled Skills"
-            },
+            crate::catalog::pick("Mitgelieferte Skills", "Bundled Skills"),
         ));
     }
     tabs.push((
         HelpTab::OtherCrafts,
-        if de { "Weitere Crafts" } else { "Other Crafts" },
+        crate::catalog::pick("Weitere Crafts", "Other Crafts"),
     ));
     tabs.push((
         HelpTab::Docs,
-        if de {
-            "Projektdateien & Doku"
-        } else {
-            "Project Files & Docs"
-        },
+        crate::catalog::pick("Projektdateien & Doku", "Project Files & Docs"),
     ));
 
     // Tabs down the side, one per line, full labels (2B.2 rule 4).
@@ -569,15 +554,10 @@ fn tab_content_ui(
     };
     match (st.tab, body) {
         (_, Some(body)) => section_ui(ui, &mut st.md, label, &body, de),
-        (HelpTab::Skills, None) => doc_list_ui(
-            ui,
-            &mut st.skill,
-            &mut st.md,
-            skills,
-            "craft_skills_list",
-            de,
-        ),
-        (_, None) => doc_list_ui(ui, &mut st.doc, &mut st.md, docs, "craft_docs_list", de),
+        (HelpTab::Skills, None) => {
+            doc_list_ui(ui, &mut st.skill, &mut st.md, skills, "craft_skills_list")
+        }
+        (_, None) => doc_list_ui(ui, &mut st.doc, &mut st.md, docs, "craft_docs_list"),
     }
 }
 
@@ -614,12 +594,15 @@ fn without_heading(body: &str) -> &str {
 }
 
 /// Title row with a Copy button on the right.
-fn title_row(ui: &mut Ui, title: &str, copy: Option<&str>, de: bool) {
+fn title_row(ui: &mut Ui, title: &str, copy: Option<&str>) {
     ui.horizontal(|ui| {
         ui.label(RichText::new(title).family(semibold()).size(20.0));
         if let Some(text) = copy {
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if ui.button(if de { "Kopieren" } else { "Copy" }).clicked() {
+                if ui
+                    .button(crate::catalog::pick("Kopieren", "Copy"))
+                    .clicked()
+                {
                     ui.ctx().copy_text(text.to_string());
                 }
             });
@@ -634,20 +617,23 @@ fn title_row(ui: &mut Ui, title: &str, copy: Option<&str>, de: bool) {
 fn section_ui(ui: &mut Ui, cache: &mut MarkdownCache, title: &str, body: &str, de: bool) {
     let text = without_heading(body).trim();
     if text.is_empty() {
-        title_row(ui, title, None, de);
+        title_row(ui, title, None);
         let warn = theme::tone_colors(crate::Tone::Warn, ui.visuals().dark_mode).0;
         ui.label(
             RichText::new(if de {
                 format!("Die HELP.md dieser App hat noch keinen Abschnitt \u{201e}{title}\u{201c}.")
             } else {
-                format!("This app's HELP.md has no {title} section yet.")
+                crate::catalog::trf(
+                    "This app's HELP.md has no {title} section yet.",
+                    &[("title", &title)],
+                )
             })
             .color(warn)
             .size(BODY_SIZE),
         );
         return;
     }
-    title_row(ui, title, Some(text), de);
+    title_row(ui, title, Some(text));
     markdown_pane(ui, cache, ("craft_help_sec", title), text);
 }
 
@@ -664,7 +650,6 @@ fn doc_list_ui(
     cache: &mut MarkdownCache,
     docs: &[Doc],
     salt: &str,
-    de: bool,
 ) {
     if selected.is_none() {
         if let Some(first) = docs.iter().find(|d| d.available()) {
@@ -672,11 +657,10 @@ fn doc_list_ui(
         }
     }
     if docs.is_empty() && selected.is_none() {
-        ui.label(if de {
-            "Keine Dokumente vorhanden."
-        } else {
-            "This app lists no documents."
-        });
+        ui.label(crate::catalog::pick(
+            "Keine Dokumente vorhanden.",
+            "This app lists no documents.",
+        ));
         return;
     }
     egui::Panel::left(salt)
@@ -699,7 +683,7 @@ fn doc_list_ui(
                 } else {
                     r.on_disabled_hover_text(format!(
                         "{} {}",
-                        if de { "nicht gefunden:" } else { "not found:" },
+                        crate::catalog::pick("nicht gefunden:", "not found:"),
                         d.path.display()
                     ))
                 };
@@ -710,14 +694,13 @@ fn doc_list_ui(
         });
     egui::CentralPanel::default().show(ui, |ui| match selected {
         None => {
-            ui.label(if de {
-                "Links ein Dokument w\u{e4}hlen."
-            } else {
-                "Choose a document on the left."
-            });
+            ui.label(crate::catalog::pick(
+                "Links ein Dokument w\u{e4}hlen.",
+                "Choose a document on the left.",
+            ));
         }
         Some((title, Ok(text))) => {
-            title_row(ui, title.as_str(), Some(text.as_str()), de);
+            title_row(ui, title.as_str(), Some(text.as_str()));
             let md = docs
                 .iter()
                 .find(|d| d.title == *title)
@@ -745,7 +728,7 @@ fn doc_list_ui(
     });
 }
 
-fn licenses_ui(ui: &mut Ui, st: &mut HelpState, info: &AppInfo, de: bool) {
+fn licenses_ui(ui: &mut Ui, st: &mut HelpState, info: &AppInfo) {
     ui.label(
         RichText::new(format!(
             "{} {} - {}",
@@ -759,11 +742,7 @@ fn licenses_ui(ui: &mut Ui, st: &mut HelpState, info: &AppInfo, de: bool) {
         ))
         .family(semibold()),
     );
-    ui.label(if de {
-        "Sie dürfen die Software unter der MIT-Lizenz oder der Apache-Lizenz 2.0 verwenden, nach Ihrer Wahl. Ohne Gewährleistung."
-    } else {
-        "You may use this software under the MIT license or the Apache License 2.0, at your option. Provided without warranty."
-    });
+    ui.label(crate::catalog::pick("Sie dürfen die Software unter der MIT-Lizenz oder der Apache-Lizenz 2.0 verwenden, nach Ihrer Wahl. Ohne Gewährleistung.", "You may use this software under the MIT license or the Apache License 2.0, at your option. Provided without warranty."));
     if !info.safety.is_empty() {
         ui.add_space(4.0);
         ui.label(&info.safety);
@@ -772,18 +751,14 @@ fn licenses_ui(ui: &mut Ui, st: &mut HelpState, info: &AppInfo, de: bool) {
     ui.label(
         RichText::new(format!(
             "{} ({})",
-            if de {
-                "Fremdkomponenten"
-            } else {
-                "Third-party components"
-            },
+            crate::catalog::pick("Fremdkomponenten", "Third-party components"),
             info.third_party.len()
         ))
         .family(semibold()),
     );
     ui.add(
         egui::TextEdit::singleline(&mut st.filter)
-            .hint_text(if de { "Filtern..." } else { "Filter..." })
+            .hint_text(crate::catalog::pick("Filtern...", "Filter..."))
             .desired_width(f32::INFINITY),
     );
     let q = st.filter.to_lowercase();
@@ -803,16 +778,15 @@ fn licenses_ui(ui: &mut Ui, st: &mut HelpState, info: &AppInfo, de: bool) {
                 }
             });
         if info.third_party.is_empty() {
-            ui.label(if de {
-                "Liste beim Build nicht erzeugt."
-            } else {
-                "List was not generated at build time."
-            });
+            ui.label(crate::catalog::pick(
+                "Liste beim Build nicht erzeugt.",
+                "List was not generated at build time.",
+            ));
         }
     });
 }
 
-fn about_ui(ui: &mut Ui, info: &AppInfo, de: bool) {
+fn about_ui(ui: &mut Ui, info: &AppInfo) {
     ui.vertical_centered(|ui| {
         ui.add_space(6.0);
         ui.label(RichText::new(&info.name).family(theme::bold()).size(26.0));
@@ -834,11 +808,14 @@ fn about_ui(ui: &mut Ui, info: &AppInfo, de: bool) {
         .spacing([16.0, 6.0])
         .show(ui, |ui| {
             let rows = [
-                (if de { "Build" } else { "Built" }, info.built.as_str()),
+                (crate::catalog::pick("Build", "Built"), info.built.as_str()),
                 ("Commit", info.commit.as_str()),
-                (if de { "Lizenz" } else { "License" }, info.license.as_str()),
                 (
-                    if de { "Quelle" } else { "Source" },
+                    crate::catalog::pick("Lizenz", "License"),
+                    info.license.as_str(),
+                ),
+                (
+                    crate::catalog::pick("Quelle", "Source"),
                     info.repository.as_str(),
                 ),
             ];
@@ -859,21 +836,16 @@ fn about_ui(ui: &mut Ui, info: &AppInfo, de: bool) {
     ui.horizontal(|ui| {
         if !info.repository.is_empty()
             && ui
-                .button(if de {
-                    "Quelle kopieren"
-                } else {
-                    "Copy source link"
-                })
+                .button(crate::catalog::pick("Quelle kopieren", "Copy source link"))
                 .clicked()
         {
             ui.ctx().copy_text(info.repository.clone());
         }
         if ui
-            .button(if de {
-                "Versionsinfo kopieren"
-            } else {
-                "Copy version info"
-            })
+            .button(crate::catalog::pick(
+                "Versionsinfo kopieren",
+                "Copy version info",
+            ))
             .clicked()
         {
             ui.ctx().copy_text(format!(
@@ -884,35 +856,41 @@ fn about_ui(ui: &mut Ui, info: &AppInfo, de: bool) {
     });
 }
 
-fn prefs_ui(ui: &mut Ui, de: bool, dark: bool, zoom: f32) -> PrefsChange {
+fn prefs_ui(ui: &mut Ui, dark: bool, zoom: f32) -> PrefsChange {
     let mut c = PrefsChange::default();
     egui::Grid::new("craft_prefs")
         .num_columns(2)
         .spacing([16.0, 10.0])
         .show(ui, |ui| {
-            ui.label(if de { "Farbschema" } else { "Theme" });
+            ui.label(crate::catalog::pick("Farbschema", "Theme"));
             ui.horizontal(|ui| {
                 if ui
-                    .selectable_label(!dark, if de { "Hell" } else { "Light" })
+                    .selectable_label(!dark, crate::catalog::pick("Hell", "Light"))
                     .clicked()
                 {
                     c.dark = Some(false);
                 }
                 if ui
-                    .selectable_label(dark, if de { "Dunkel" } else { "Dark" })
+                    .selectable_label(dark, crate::catalog::pick("Dunkel", "Dark"))
                     .clicked()
                 {
                     c.dark = Some(true);
                 }
             });
             ui.end_row();
-            ui.label(if de { "Sprache" } else { "Language" });
-            ui.horizontal(|ui| {
-                if ui.selectable_label(de, "Deutsch").clicked() {
-                    c.lang_en = Some(false);
-                }
-                if ui.selectable_label(!de, "English").clicked() {
-                    c.lang_en = Some(true);
+            ui.label(crate::catalog::pick("Sprache", "Language"));
+            ui.horizontal_wrapped(|ui| {
+                let current = crate::catalog::locale();
+                for code in crate::catalog::offered() {
+                    let name = crate::catalog::display_name(code);
+                    if ui.selectable_label(current == code, name).clicked() {
+                        c.lang = Some(code);
+                        match code {
+                            "de" => c.lang_en = Some(false),
+                            "en" => c.lang_en = Some(true),
+                            _ => {}
+                        }
+                    }
                 }
             });
             ui.end_row();
@@ -932,11 +910,10 @@ fn prefs_ui(ui: &mut Ui, de: bool, dark: bool, zoom: f32) -> PrefsChange {
         });
     ui.add_space(6.0);
     ui.label(
-        RichText::new(if de {
-            "Wird in ui.json neben der Datenbank gespeichert."
-        } else {
-            "Saved in ui.json next to the database."
-        })
+        RichText::new(crate::catalog::pick(
+            "Wird in ui.json neben der Datenbank gespeichert.",
+            "Saved in ui.json next to the database.",
+        ))
         .color(theme::current(ui.ctx()).text_weak),
     );
     c

@@ -230,4 +230,43 @@ mod tests {
         let mut sh = Shell::new(demo(true), None);
         assert!(sh.menu_check().is_ok(), "{:?}", sh.menu_check());
     }
+
+    #[test]
+    fn shell_chrome_follows_every_suite_locale() {
+        let mut sh = Shell::new(demo(false), None);
+        let title = |sh: &mut Shell<Demo>, code: &str| {
+            sh.set_lang(code);
+            crate::catalog::set_locale(code);
+            sh.menus()
+                .first()
+                .map(|m| m.title.clone())
+                .unwrap_or_default()
+        };
+        assert_eq!(title(&mut sh, "en"), "File");
+        assert_eq!(title(&mut sh, "de"), "Datei");
+        assert_eq!(title(&mut sh, "fr"), "Fichier");
+        assert_eq!(title(&mut sh, "es"), "Archivo");
+        for code in ["ja", "ko", "zh"] {
+            assert_ne!(title(&mut sh, code), "File", "{code}");
+        }
+        // fr is not German: apps get set_lang(false), not German text.
+        sh.set_lang("fr");
+        assert!(!sh.frame().lang_de);
+        // The language menu offers every offered locale.
+        let labels: Vec<String> = crate::menu::leaves(&sh.menus())
+            .iter()
+            .map(|i| i.label.clone())
+            .collect();
+        for code in crate::catalog::offered() {
+            let name = crate::catalog::display_name(code);
+            assert!(labels.iter().any(|l| l == name), "{code}");
+        }
+        // Parity and tofu over every offered locale.
+        let check = sh.menu_check();
+        assert!(check.is_ok(), "{check:?}");
+        let check = check.unwrap_or_default();
+        for code in crate::catalog::offered() {
+            assert!(check.get(code).is_some(), "{code}");
+        }
+    }
 }

@@ -297,7 +297,13 @@ pub fn use_standard(ctx: &Context, s: &mut UiSettings, dark: bool) {
 /// the plain suite theme (dark, light), then every skin. The current one is checked.
 pub fn theme_items(s: &UiSettings, de: bool) -> Vec<crate::menu::Item> {
     use crate::menu::Item;
-    let t = |d: &str, e: &str| if de { d.to_string() } else { e.to_string() };
+    let t = |d: &str, e: &str| {
+        if de {
+            d.to_string()
+        } else {
+            crate::catalog::pick_string(d, e)
+        }
+    };
     let current = s.skin.as_deref().and_then(skin_by_name);
     let mut items = vec![
         Item::action(t("Standard dunkel", "Standard Dark"), "shell.theme_dark")

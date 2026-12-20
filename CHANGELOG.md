@@ -1,8 +1,11 @@
 # Changelog
 
-## Unreleased
+## 0.3.8 - 2026-12-20
 
 - Suite navigation rail: `NavEntry::group` captions are now clickable collapse headers. First launch collapses every group except the one that holds the current view; later toggles persist in `ui.json` (`nav_collapsed`, `nav_collapse_ready`). Opening a page expands its group.
+- Shell chrome in every suite locale: en, de, fr, es, ja, ko, zh (non-German catalogs `i18n/{fr,es,ja,ko,zh}.tsv` are machine translations, unreviewed). `catalog::set_locale` / `locale` / `LOCALES` / `offered` (CJK only with a CJK font) / `pick`; `set_german` and `german()` keep working. The switch is per UI thread. View > Language and Preferences list every offered locale; `Shell::set_lang(code)`; `--lang` takes any code; `menu_check` covers every offered locale.
+- Fix: `Frame::lang_de` and `SuiteApp::set_lang` were true for any non-English language; now only for de, so apps without that locale show English, not German.
+- `PrefsChange::lang` carries the picked locale (`lang_en` still set for de/en). The bookend `Spec` stays de/en.
 
 ## 0.3.7 - 2026-12-16
 
