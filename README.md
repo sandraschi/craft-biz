@@ -30,6 +30,7 @@ Plan and rationale: `mcp-central-docs/projects/craft-fleet-expansion/BACKOFFICE_
 | `app` | `Shell` + `SuiteApp`: the whole window frame (nav rail, quick view row, top bar, status bar, palette, signals dock, confirmations, `ui.json`, `--smoke`, `--screenshot`); `main_with` is an app's entire `main` |
 | `menu` | Craft Menu Bar Standard bar: File / Edit / View / app menus / Window / Help, switch-on-hover, shortcuts, smoke parity, tofu guard against the loaded fonts |
 | `help` | Help suite dialogs: keyboard shortcuts, project docs, licenses, about, preferences |
+| `catalog` | Interface text in en, de, fr, es, ja, ko, zh (craft-i18n TSV catalogs, English as key; fr/es/ja/ko/zh machine translations, unreviewed). `set_locale` per UI thread, `offered()` hides CJK without a CJK font |
 | `theme`, `shell`, `widgets` | High-contrast light/dark tokens (contrast tested), Ctrl+wheel zoom, toasts, pills, meters, cards |
 | `gantt` | The standalone [`egui_gantt`](https://github.com/sandraschi/egui_gantt) chart in the suite colours (`gantt::style(dark)` / `gantt::current(ctx)`), contrast tested. Needs `../egui_gantt` checked out next to this repo |
 | `kanban`, `table`, `palette`, `signals`, `coverage` | Board with rules and drag and drop, virtual table, Ctrl+K forms from MCP schemas, bus dock, "every tool has a place" test helper |
