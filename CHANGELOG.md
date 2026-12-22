@@ -4,7 +4,9 @@
 
 - Chat: `SuiteApp::chat_call_reads_only(tool, args)` lets the arguments decide whether a call needs a confirm (default: the tool's `readOnlyHint`), and `SuiteApp::chat_confirm_note(tool, args)` puts a cost or cannot-undo warning on the confirm card. Both have defaults, no app has to change.
 - Chat outside the suite shell: `craft_biz_ui::chat` now also exports `ChatHost`, `ToolSpec`, `ToolJob`, `ToolCall`, `ChatReply`, `ChatOutcome` and `CraftAiConfig`, so an app with its own window (first user: splatcraft) can use the shared dock without a second dependency on aicraft.
-- craft-ai-ui pinned at aicraft b1d82a7: tools can run off the UI thread (`ChatHost::tool_job`), the prompt's tool catalogue is one line per tool, and cancelling no longer leaves tool calls without a result in the history (OpenAI and Anthropic refused the next message).
+- Skins: warning and error text now reaches 4.5:1 on every skin (egui's default orange and red were too pale on the light ones, e.g. "This chat sends app data to ..."). Covered by the skin contrast test.
+- LLM settings: provider, endpoint, model and key fields have names for screen readers.
+- craft-ai-ui pinned at aicraft fe01390: tools can run off the UI thread (`ChatHost::tool_job`), the prompt's tool catalogue is one line per tool, and cancelling no longer leaves tool calls without a result in the history (OpenAI and Anthropic refused the next message).
 
 ## 0.3.8 - 2026-12-20
 

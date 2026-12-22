@@ -745,7 +745,7 @@ dependencies = [
 [[package]]
 name = "craft-ai-core"
 version = "0.1.0"
-source = "git+https://github.com/sandraschi/aicraft?rev=b1d82a7dd34a7a4582e342cebfa3df656b4ab2a3#b1d82a7dd34a7a4582e342cebfa3df656b4ab2a3"
+source = "git+https://github.com/sandraschi/aicraft?rev=fe0139000e197474d92d49e75eb0cacdd2c07d4e#fe0139000e197474d92d49e75eb0cacdd2c07d4e"
 dependencies = [
  "serde",
  "serde_json",
@@ -755,7 +755,7 @@ dependencies = [
 [[package]]
 name = "craft-ai-ui"
 version = "0.1.0"
-source = "git+https://github.com/sandraschi/aicraft?rev=b1d82a7dd34a7a4582e342cebfa3df656b4ab2a3#b1d82a7dd34a7a4582e342cebfa3df656b4ab2a3"
+source = "git+https://github.com/sandraschi/aicraft?rev=fe0139000e197474d92d49e75eb0cacdd2c07d4e#fe0139000e197474d92d49e75eb0cacdd2c07d4e"
 dependencies = [
  "chrono",
  "craft-ai-core",

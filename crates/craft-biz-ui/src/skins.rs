@@ -351,7 +351,7 @@ impl SkinId {
                 accent_a: Color32::from_rgb(29, 78, 216), // Royal Blue
                 accent_b: Color32::from_rgb(220, 38, 38), // Crisp Crimson
                 accent_ok: Color32::from_rgb(5, 150, 105), // Deep Emerald
-                accent_warn: Color32::from_rgb(180, 83, 9), // High-contrast Amber
+                accent_warn: Color32::from_rgb(162, 74, 8), // High-contrast Amber
                 decor,
             },
         }
@@ -572,6 +572,9 @@ impl SkinState {
         // Without this egui fades the primary colour for `ui.weak()` text, which gave
         // grey on cream/white in the light skins. text_secondary is tested >= 4.5:1.
         visuals.weak_text_color = Some(p.text_secondary);
+        // egui's own orange and red are too pale for text on the light skins.
+        visuals.warn_fg_color = p.accent_warn;
+        visuals.error_fg_color = crate::theme::tone_solid(crate::Tone::Danger, !p.is_light);
         visuals.widgets.noninteractive.bg_fill = p.card_fill;
         visuals.widgets.noninteractive.fg_stroke = Stroke::new(1.0, p.text_primary);
         visuals.widgets.noninteractive.bg_stroke = Stroke::new(1.0, p.card_border);
@@ -1452,6 +1455,10 @@ mod tests {
             for (bg_name, bg) in [("panel", v.panel_fill), ("window", v.window_fill)] {
                 let normal = contrast(v.text_color(), bg);
                 let strong = contrast(v.strong_text_color(), bg);
+                for (what, c) in [("warning", v.warn_fg_color), ("error", v.error_fg_color)] {
+                    let ratio = contrast(c, bg);
+                    assert!(ratio >= 4.5, "{skin:?} {what} text {ratio:.2} on {bg:?}");
+                }
                 assert!(
                     normal >= 7.0,
                     "{skin:?}: text on {bg_name} is {normal:.2}:1"
