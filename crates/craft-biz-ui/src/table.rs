@@ -170,7 +170,14 @@ pub fn sort_number(s: &str) -> Option<f64> {
         .trim()
         .replace('.', "")
         .replace(',', ".");
-    t.parse::<f64>().ok()
+    t.parse::<f64>().ok().or_else(|| {
+        // A number followed by a unit ("40 Stk", "12,5 kg"): sort by the number.
+        let (head, unit) = s.trim().split_once(' ')?;
+        if unit.is_empty() || unit.chars().any(|c| c.is_ascii_digit()) {
+            return None;
+        }
+        head.replace('.', "").replace(',', ".").parse::<f64>().ok()
+    })
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -562,6 +569,10 @@ mod tests {
         assert_eq!(sort_number("-12,5"), Some(-12.5));
         assert_eq!(sort_number("81%"), Some(81.0));
         assert_eq!(sort_number("abc"), None);
+        assert_eq!(sort_number("40 Stk"), Some(40.0));
+        assert_eq!(sort_number("12,5 kg"), Some(12.5));
+        assert_eq!(sort_number("Mock bolt"), None);
+        assert_eq!(sort_number("12 34"), None);
     }
 
     #[test]

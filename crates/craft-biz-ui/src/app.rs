@@ -175,6 +175,14 @@ impl Frame {
     pub fn toast(&mut self, text: impl Into<String>, tone: Tone) {
         self.toast.push((text.into(), tone));
     }
+    /// Tool calls queued in this frame, in order (for tests of views).
+    pub fn queued_calls(&self) -> &[Call] {
+        &self.calls
+    }
+    /// Forms queued in this frame as (tool, prefill) (for tests of views).
+    pub fn queued_forms(&self) -> &[(String, Vec<(String, String)>)] {
+        &self.forms
+    }
 }
 
 /// What an app adds to the shell's menu bar.

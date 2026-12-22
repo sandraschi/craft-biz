@@ -34,6 +34,7 @@ Plan and rationale: `mcp-central-docs/projects/craft-fleet-expansion/BACKOFFICE_
 | `theme`, `shell`, `widgets` | High-contrast light/dark tokens (contrast tested), Ctrl+wheel zoom, toasts, pills, meters, cards |
 | `gantt` | The standalone [`egui_gantt`](https://github.com/sandraschi/egui_gantt) chart in the suite colours (`gantt::style(dark)` / `gantt::current(ctx)`), contrast tested. Needs `../egui_gantt` checked out next to this repo |
 | `kanban`, `table`, `palette`, `signals`, `coverage` | Board with rules and drag and drop, virtual table, Ctrl+K forms from MCP schemas, bus dock, "every tool has a place" test helper |
+| `form`, `resource` | Schema form usable in any view (date, money in cents, multiline, pick lists), and `Resource`: declare a record type once (columns, tools) and get toolbar, sortable table, CSV and detail pane (added 2026-12-22, not in a tag yet) |
 
 Secrets are not here: apps depend on `craft-secrets` from the splatcraft repo
 (env var first, then Windows Credential Manager).

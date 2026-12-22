@@ -66,3 +66,11 @@
 	waiting at {app}	wartet bei {app}
 	applied by {app}	angewendet von {app}
 	Skin: {skin}	Skin: {skin}
+	Copy CSV	CSV kopieren
+	Copy the rows shown here to the clipboard	Die hier gezeigten Zeilen in die Zwischenablage kopieren
+	CSV copied	CSV kopiert
+	{shown} of {total}	{shown} von {total}
+	{field}: date expected (DD.MM.YYYY)	{field}: Datum erwartet (TT.MM.JJJJ)
+	{field}: amount expected (1.250,50)	{field}: Betrag erwartet (1.250,50)
+	Nothing selected	Nichts ausgewählt
+	Select a row to see its details.	Zeile auswählen, um die Details zu sehen.

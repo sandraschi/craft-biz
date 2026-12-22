@@ -5,6 +5,8 @@
 //! - [`kanban`]: board with workflow rules, swimlanes, WIP limits, drag and drop, keyboard.
 //! - [`table`]: sortable, filterable, virtual-scrolling data table.
 //! - [`palette`]: Ctrl+K command palette with forms generated from MCP tool schemas.
+//! - [`form`]: the schema form itself (date, money, multiline, pick lists), usable in any view.
+//! - [`resource`]: declare a record type once (columns, tools) and get toolbar, table and detail pane.
 //! - [`signals`]: bus dock (waiting, applied, rejected, sent) with drain and retry.
 //! - [`coverage`]: test helper proving every MCP tool has a place in the window.
 //! - [`a11y`]: stable automation ids so UI Automation and test drivers find controls without their text.
@@ -23,6 +25,7 @@ pub mod bookend;
 pub mod catalog;
 pub mod chat;
 pub mod coverage;
+pub mod form;
 #[cfg(feature = "gantt")]
 pub mod gantt;
 pub mod help;
@@ -32,6 +35,7 @@ pub mod markdown;
 pub mod menu;
 pub mod palette;
 pub mod renderer;
+pub mod resource;
 pub mod shell;
 pub mod signals;
 pub mod skins;
