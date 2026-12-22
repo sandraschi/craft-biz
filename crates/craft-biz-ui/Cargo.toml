@@ -31,7 +31,7 @@ rfd = "0.17"
 pulldown-cmark = { version = "0.13", default-features = false }
 # Shared chat dock and LLM settings (CRAFT_SKILLS_AND_CHAT_STANDARD): ChatPanel,
 # ChatHost and craft-ai-core's chat() with tool calls. Pinned by rev like egui_gantt.
-craft-ai-ui = { git = "https://github.com/sandraschi/aicraft", rev = "08beb39e9151482836f5273f493ea85bb57d1ef8" }
+craft-ai-ui = { git = "https://github.com/sandraschi/aicraft", rev = "b1d82a7dd34a7a4582e342cebfa3df656b4ab2a3" }
 
 [features]
 default = ["gantt"]

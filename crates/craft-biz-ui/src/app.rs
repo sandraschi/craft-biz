@@ -248,6 +248,17 @@ pub trait SuiteApp {
     fn chat_selection(&mut self, _view: usize) -> Option<Value> {
         None
     }
+    /// May the chat run this one call without asking? `None` (default) goes by
+    /// the tool's `readOnlyHint`. For tools with several actions, where "list"
+    /// reads and "send" does not.
+    fn chat_call_reads_only(&self, _tool: &str, _args: &Value) -> Option<bool> {
+        None
+    }
+    /// What the chat's confirm card says about this call, e.g. that it costs
+    /// money or cannot be undone. Default: "This tool changes data".
+    fn chat_confirm_note(&self, _tool: &str, _args: &Value) -> Option<String> {
+        None
+    }
     /// A tool call made on someone's behalf (`chat:<provider>/<model>`, ...).
     /// Apps that keep a change history record the actor; default: [`SuiteApp::call`].
     fn call_as(&mut self, tool: &str, args: &Value, _actor: &str) -> Result<Value, String> {

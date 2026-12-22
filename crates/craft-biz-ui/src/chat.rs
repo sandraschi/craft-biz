@@ -9,11 +9,14 @@
 //! `chat:<provider>/<model>`. Apps opt in with [`SuiteApp::chat`].
 
 use crate::app::SuiteApp;
-use craft_ai_ui::craft_ai_core::chat::ToolSpec;
-use craft_ai_ui::ChatHost;
 use serde_json::Value;
 
-pub use craft_ai_ui::{ChatEntry, ChatPanel, LlmSettingsPanel};
+/// For apps that are not a [`SuiteApp`] (own window, own menus): implement
+/// [`ChatHost`], keep a [`ChatPanel`] and call its `dock` each frame. No
+/// direct dependency on craft-ai-ui needed.
+pub use craft_ai_ui::craft_ai_core::chat::{ChatOutcome, ChatReply, ToolCall, ToolSpec};
+pub use craft_ai_ui::craft_ai_core::CraftAiConfig;
+pub use craft_ai_ui::{ChatEntry, ChatHost, ChatPanel, LlmSettingsPanel, ToolJob};
 
 pub struct SuiteChatHost<'a, A: SuiteApp> {
     pub app: &'a mut A,
@@ -65,6 +68,16 @@ impl<A: SuiteApp> ChatHost for SuiteChatHost<'_, A> {
 
     fn call_tool(&mut self, name: &str, args: &Value, actor: &str) -> Result<Value, String> {
         self.app.call_as(name, args, actor)
+    }
+
+    fn call_is_read_only(&self, spec: &ToolSpec, args: &Value) -> bool {
+        self.app
+            .chat_call_reads_only(&spec.name, args)
+            .unwrap_or(spec.read_only)
+    }
+
+    fn confirm_note(&self, name: &str, args: &Value) -> Option<String> {
+        self.app.chat_confirm_note(name, args)
     }
 }
 
@@ -141,6 +154,12 @@ mod tests {
         fn chat_selection(&mut self, view: usize) -> Option<Value> {
             Some(json!({"view": view}))
         }
+        fn chat_call_reads_only(&self, tool: &str, args: &Value) -> Option<bool> {
+            (tool == "demo_delete" && args["dry_run"] == true).then_some(true)
+        }
+        fn chat_confirm_note(&self, tool: &str, _args: &Value) -> Option<String> {
+            (tool == "demo_delete").then(|| "Cannot be undone.".to_string())
+        }
         fn help_skills(&self) -> Vec<Doc> {
             vec![Doc::embedded(
                 "demo-workflow",
@@ -181,6 +200,25 @@ mod tests {
         host.call_tool("demo_delete", &json!({"id": "x"}), "chat:ollama/m")
             .ok();
         assert_eq!(app.actors, vec!["chat:ollama/m".to_string()]);
+    }
+
+    #[test]
+    fn suite_app_decides_per_call_and_the_hint_stays_the_default() {
+        let mut app = demo(true);
+        let host = SuiteChatHost {
+            app: &mut app,
+            view: 0,
+        };
+        let specs = host.tools();
+        let spec = |n: &str| specs.iter().find(|s| s.name == n).unwrap();
+        assert!(host.call_is_read_only(spec("demo_status"), &json!({})));
+        assert!(!host.call_is_read_only(spec("demo_delete"), &json!({"id": "x"})));
+        assert!(host.call_is_read_only(spec("demo_delete"), &json!({"dry_run": true})));
+        assert_eq!(
+            host.confirm_note("demo_delete", &json!({})).as_deref(),
+            Some("Cannot be undone.")
+        );
+        assert_eq!(host.confirm_note("demo_status", &json!({})), None);
     }
 
     fn window_ids(shell: &Shell<Demo>) -> Vec<String> {
