@@ -6,8 +6,9 @@
 //! one runs normally.
 
 use crate::app::{parse_conflict, HostApp};
-use crate::net::check_bind;
-use crate::users::{Role, User, UserStore};
+use crate::net::{check_bind, check_private_bind};
+use crate::people::{Caller, People, SESSION_PREFIX};
+use crate::users::{Role, UserStore};
 use crate::HostError;
 use axum::body::Bytes;
 use axum::extract::{DefaultBodyLimit, Query, State};
@@ -68,9 +69,26 @@ impl Drop for ServerHandle {
     }
 }
 
+/// Who may call.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum SignInRule {
+    /// Everyone has a token ([`serve`]).
+    Tokens,
+    /// People sign in; only agents have tokens ([`serve_people`]).
+    People,
+}
+
+/// How many sign-ins may wait for their turn.
+const MAX_WAITING_SIGN_INS: usize = 16;
+
 pub(crate) struct Shared<A> {
     pub(crate) app: Mutex<A>,
-    pub(crate) users: Mutex<UserStore>,
+    pub(crate) people: Mutex<People>,
+    pub(crate) rule: SignInRule,
+    /// Held for a whole sign-in or join: one password is hashed at a time.
+    pub(crate) signing_in: Mutex<()>,
+    pub(crate) waiting: Arc<tokio::sync::Semaphore>,
+    pub(crate) app_roles: Vec<&'static str>,
     pub(crate) app_name: String,
     pub(crate) app_version: String,
     pub(crate) app_tools: Vec<Value>,
@@ -80,7 +98,7 @@ pub(crate) struct Shared<A> {
     pub(crate) notify: tokio::sync::Notify,
 }
 
-fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
+pub(crate) fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
     m.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
@@ -98,8 +116,27 @@ pub fn bootstrap_owner(users_db: &Path, name: &str) -> Result<Option<String>, Ho
 /// Start serving `app`. Returns once the socket is listening.
 pub fn serve<A: HostApp>(app: A, cfg: HostConfig) -> Result<ServerHandle, HostError> {
     check_bind(cfg.bind)?;
+    start(app, cfg, SignInRule::Tokens)
+}
+
+/// Like [`serve`], but people sign in with a password on an approved device
+/// (see [`crate::people`]); only agents use tokens. The craft gets the role
+/// of each caller through [`HostApp::call_as`]. Listens on this PC or a
+/// Tailscale address only, because the connection itself is not encrypted.
+pub fn serve_people<A: HostApp>(app: A, cfg: HostConfig) -> Result<ServerHandle, HostError> {
+    check_private_bind(cfg.bind)?;
+    if app.app_roles().is_empty() {
+        return Err(HostError::Invalid(format!(
+            "{} has no roles to give people",
+            app.name()
+        )));
+    }
+    start(app, cfg, SignInRule::People)
+}
+
+fn start<A: HostApp>(app: A, cfg: HostConfig, rule: SignInRule) -> Result<ServerHandle, HostError> {
     std::fs::create_dir_all(&cfg.data_dir)?;
-    let users = UserStore::open(&cfg.users_db)?;
+    let people = People::open(&cfg.users_db)?;
     let listener = std::net::TcpListener::bind(cfg.bind)?;
     listener.set_nonblocking(true)?;
     let local_addr = listener.local_addr()?;
@@ -107,8 +144,12 @@ pub fn serve<A: HostApp>(app: A, cfg: HostConfig) -> Result<ServerHandle, HostEr
         app_name: app.name().to_string(),
         app_version: app.version().to_string(),
         app_tools: app.tools(),
+        app_roles: app.app_roles(),
         app: Mutex::new(app),
-        users: Mutex::new(users),
+        people: Mutex::new(people),
+        rule,
+        signing_in: Mutex::new(()),
+        waiting: Arc::new(tokio::sync::Semaphore::new(MAX_WAITING_SIGN_INS)),
         bind: local_addr,
         started: Instant::now(),
         data_dir: cfg.data_dir,
@@ -153,16 +194,20 @@ pub fn serve<A: HostApp>(app: A, cfg: HostConfig) -> Result<ServerHandle, HostEr
 }
 
 fn router<A: HostApp>(shared: Arc<Shared<A>>) -> Router {
-    Router::new()
+    let mut router = Router::new()
         .route("/health", get(health::<A>))
         .route("/tools", get(tools::<A>))
         .route("/cmd", post(cmd::<A>))
-        .route("/events", get(events::<A>))
+        .route("/events", get(events::<A>));
+    if shared.rule == SignInRule::People {
+        router = router.merge(crate::sign_in::routes());
+    }
+    router
         .layer(DefaultBodyLimit::max(MAX_BODY_BYTES))
         .with_state(shared)
 }
 
-fn bearer(headers: &HeaderMap) -> Option<String> {
+pub(crate) fn bearer(headers: &HeaderMap) -> Option<String> {
     headers
         .get("authorization")
         .and_then(|v| v.to_str().ok())
@@ -174,17 +219,26 @@ fn err(status: u16, msg: &str) -> (u16, Value) {
     (status, json!({ "ok": false, "error": msg }))
 }
 
-fn reply(status: u16, body: Value) -> Response {
+pub(crate) fn reply(status: u16, body: Value) -> Response {
     let code = StatusCode::from_u16(status).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR);
     (code, Json(body)).into_response()
 }
 
-pub(crate) fn authenticate<A>(s: &Shared<A>, token: Option<&str>) -> Result<User, (u16, Value)> {
+pub(crate) fn authenticate<A>(s: &Shared<A>, token: Option<&str>) -> Result<Caller, (u16, Value)> {
     let Some(token) = token else {
         return Err(err(401, "missing or unknown token"));
     };
-    match lock(&s.users).authenticate(token) {
-        Ok(Some(u)) => Ok(u),
+    let people = lock(&s.people);
+    let found = if s.rule == SignInRule::People && token.starts_with(SESSION_PREFIX) {
+        people.caller(token, chrono::Utc::now())
+    } else {
+        people.users().authenticate(token).map(|user| {
+            user.filter(|u| s.rule == SignInRule::Tokens || u.is_agent)
+                .map(|u| Caller::new(u, None))
+        })
+    };
+    match found {
+        Ok(Some(caller)) => Ok(caller),
         Ok(None) => Err(err(401, "missing or unknown token")),
         Err(e) => {
             eprintln!("[craft-host] users: {e}");
@@ -206,7 +260,7 @@ async fn tools<A: HostApp>(State(s): State<Arc<Shared<A>>>, headers: HeaderMap) 
     let res = tokio::task::spawn_blocking(move || {
         authenticate(&s2, token.as_deref())?;
         let mut all = s2.app_tools.clone();
-        all.extend(host_tools());
+        all.extend(tools_of(&s2));
         Ok::<Value, (u16, Value)>(json!({ "tools": all }))
     })
     .await;
@@ -313,16 +367,16 @@ fn handle_cmd<A: HostApp>(
     token: Option<&str>,
     body: &[u8],
 ) -> (u16, Value, String, String) {
-    let user = match authenticate(s, token) {
-        Ok(u) => u,
+    let caller = match authenticate(s, token) {
+        Ok(c) => c,
         Err((st, v)) => return (st, v, "-".into(), "-".into()),
     };
-    let who = user.name.clone();
-    let (st, v, tool) = run_cmd(s, &user, body);
+    let who = caller.name.clone();
+    let (st, v, tool) = run_cmd(s, &caller, body);
     (st, v, who, tool)
 }
 
-fn run_cmd<A: HostApp>(s: &Shared<A>, user: &User, body: &[u8]) -> (u16, Value, String) {
+fn run_cmd<A: HostApp>(s: &Shared<A>, caller: &Caller, body: &[u8]) -> (u16, Value, String) {
     let req: Value = match serde_json::from_slice(body) {
         Ok(v) => v,
         Err(_) => {
@@ -341,12 +395,12 @@ fn run_cmd<A: HostApp>(s: &Shared<A>, user: &User, body: &[u8]) -> (u16, Value, 
         return (st, v, tool);
     }
     let (st, v) = if tool.starts_with("host_") {
-        if !host_tools()
+        if !tools_of(s)
             .iter()
             .any(|t| t["name"].as_str() == Some(tool.as_str()))
         {
             err(404, &format!("unknown tool {tool}"))
-        } else if user.role != Role::Owner {
+        } else if caller.host_role != Role::Owner {
             err(403, "only owners may use host tools")
         } else {
             match crate::admin::call(s, &tool, &args) {
@@ -361,18 +415,18 @@ fn run_cmd<A: HostApp>(s: &Shared<A>, user: &User, body: &[u8]) -> (u16, Value, 
     {
         err(404, &format!("unknown tool {tool}"))
     } else {
-        call_app(s, user, &tool, &args)
+        call_app(s, caller, &tool, &args)
     };
     (st, v, tool)
 }
 
-fn call_app<A: HostApp>(s: &Shared<A>, user: &User, tool: &str, args: &Value) -> (u16, Value) {
+fn call_app<A: HostApp>(s: &Shared<A>, caller: &Caller, tool: &str, args: &Value) -> (u16, Value) {
     let mut app = lock(&s.app);
     let read_only = app.is_read_only(tool);
-    if user.role == Role::Viewer && !read_only {
+    if caller.host_role == Role::Viewer && !read_only {
         return err(403, "viewers may only read");
     }
-    let result = app.call(&user.actor(), tool, args);
+    let result = app.call_as(caller, tool, args);
     drop(app);
     match result {
         Ok(v) => {
@@ -389,6 +443,18 @@ fn call_app<A: HostApp>(s: &Shared<A>, user: &User, tool: &str, args: &Value) ->
             None => err(422, &e),
         },
     }
+}
+
+/// The owner-only tools this host has under its sign-in rule.
+fn tools_of<A>(s: &Shared<A>) -> Vec<Value> {
+    let mut all = host_tools();
+    if s.rule == SignInRule::People {
+        all.retain(|t| {
+            !crate::people_admin::TOKEN_ONLY.contains(&t["name"].as_str().unwrap_or_default())
+        });
+        all.extend(crate::people_admin::tools(&s.app_roles));
+    }
+    all
 }
 
 /// Descriptors of the owner-only host tools.

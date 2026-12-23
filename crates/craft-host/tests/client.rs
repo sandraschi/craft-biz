@@ -144,3 +144,26 @@ fn tokens_roundtrip() {
     delete_token("craft-host-test", url).unwrap();
     assert_eq!(load_token("craft-host-test", url).unwrap(), None);
 }
+
+/// A host that takes the call and goes away without an answer.
+#[test]
+fn a_connection_cut_after_sending_is_unknown_not_offline() {
+    use std::io::Read;
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://{}", listener.local_addr().unwrap());
+    let host = std::thread::spawn(move || {
+        listener.set_nonblocking(false).unwrap();
+        let (mut conn, _) = listener.accept().unwrap();
+        let mut buf = [0u8; 4096];
+        let _ = conn.read(&mut buf);
+        drop(conn);
+        // Nothing may come a second time.
+        listener.set_nonblocking(true).unwrap();
+        std::thread::sleep(Duration::from_millis(500));
+        listener.accept().is_ok()
+    });
+    let mut sink = RemoteSink::new(&url, "ch_x").unwrap();
+    let r = sink.call("notes_put", &json!({"id": 1, "text": "a"}));
+    assert!(matches!(r, Err(SinkError::Unknown(_))), "{r:?}");
+    assert!(!host.join().unwrap(), "the call was sent twice");
+}

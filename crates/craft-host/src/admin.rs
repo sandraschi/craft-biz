@@ -1,17 +1,13 @@
 //! Owner-only `host_*` tools, called through `POST /cmd`.
 
 use crate::app::HostApp;
-use crate::server::{Shared, EVENTS_PAGE};
+use crate::server::{lock, Shared, SignInRule, EVENTS_PAGE};
 use crate::users::Role;
 use serde_json::{json, Value};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 
-fn lock<T>(m: &std::sync::Mutex<T>) -> std::sync::MutexGuard<'_, T> {
-    m.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
-}
-
-fn str_arg<'a>(args: &'a Value, key: &str) -> Result<&'a str, String> {
+pub(crate) fn str_arg<'a>(args: &'a Value, key: &str) -> Result<&'a str, String> {
     args.get(key)
         .and_then(Value::as_str)
         .ok_or_else(|| format!("{key} is required"))
@@ -43,9 +39,14 @@ fn fresh_path(dir: &Path, app: &str, ext: &str) -> Result<PathBuf, String> {
 
 pub(crate) fn call<A: HostApp>(s: &Shared<A>, tool: &str, args: &Value) -> Result<Value, String> {
     let e = |e: crate::HostError| e.to_string();
+    if s.rule == SignInRule::People {
+        if let Some(result) = crate::people_admin::call(s, tool, args) {
+            return result;
+        }
+    }
     match tool {
         "host_status" => {
-            let users = lock(&s.users).list().map_err(e)?;
+            let users = lock(&s.people).users().list().map_err(e)?;
             Ok(json!({
                 "app": s.app_name,
                 "version": s.app_version,
@@ -56,19 +57,25 @@ pub(crate) fn call<A: HostApp>(s: &Shared<A>, tool: &str, args: &Value) -> Resul
             }))
         }
         "host_user_list" => {
-            let users = lock(&s.users).list().map_err(e)?;
+            let users = lock(&s.people).users().list().map_err(e)?;
             Ok(json!({ "users": users }))
         }
         "host_user_create" => {
             let name = str_arg(args, "name")?;
             let role = role_arg(args)?;
             let agent = args.get("agent").and_then(Value::as_bool).unwrap_or(false);
-            let (user, token) = lock(&s.users).create(name, role, agent).map_err(e)?;
+            let (user, token) = lock(&s.people)
+                .users_mut()
+                .create(name, role, agent)
+                .map_err(e)?;
             Ok(json!({ "user": user, "token": token }))
         }
         "host_user_role" => {
             let name = str_arg(args, "name")?;
-            lock(&s.users).set_role(name, role_arg(args)?).map_err(e)?;
+            lock(&s.people)
+                .users_mut()
+                .set_role(name, role_arg(args)?)
+                .map_err(e)?;
             Ok(json!({ "name": name, "role": role_arg(args)?.as_str() }))
         }
         "host_user_disable" => {
@@ -77,12 +84,19 @@ pub(crate) fn call<A: HostApp>(s: &Shared<A>, tool: &str, args: &Value) -> Resul
                 .get("disabled")
                 .and_then(Value::as_bool)
                 .ok_or("disabled is required")?;
-            lock(&s.users).set_disabled(name, disabled).map_err(e)?;
+            lock(&s.people)
+                .users_mut()
+                .set_disabled(name, disabled)
+                .map_err(e)?;
             Ok(json!({ "name": name, "disabled": disabled }))
         }
         "host_token_rotate" => {
             let name = str_arg(args, "name")?;
-            let token = lock(&s.users).rotate(name).map_err(e)?;
+            let is_agent = lock(&s.people).users().get(name).map_err(e)?.is_agent;
+            if s.rule == SignInRule::People && !is_agent {
+                return Err(format!("{name} signs in with a password and has no token"));
+            }
+            let token = lock(&s.people).users_mut().rotate(name).map_err(e)?;
             Ok(json!({ "name": name, "token": token }))
         }
         "host_backup" => {

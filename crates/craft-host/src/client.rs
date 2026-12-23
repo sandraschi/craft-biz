@@ -7,6 +7,8 @@ use crate::app::{parse_conflict, Conflict, HostApp};
 use serde_json::{json, Value};
 use std::time::Duration;
 
+pub use crate::client_sign_in::{join, sign_in, sign_out, JoinFailure, SignInFailure};
+
 #[derive(Debug, Clone, PartialEq)]
 pub enum SinkError {
     /// Missing, unknown, rotated or disabled token.
@@ -15,8 +17,12 @@ pub enum SinkError {
     Forbidden,
     /// The record changed since it was read.
     Conflict(Conflict),
-    /// The host cannot be reached. The UI goes read-only.
+    /// The host cannot be reached and has not seen the call. The UI goes
+    /// read-only.
     Offline(String),
+    /// The call was sent and no answer came: it may or may not have been
+    /// carried out. Read the current state; do not send it again unasked.
+    Unknown(String),
     /// The tool refused the call (bad input, unknown tool, business rule).
     Tool(String),
     /// Anything else: malformed reply, host-side failure.
@@ -33,6 +39,10 @@ impl std::fmt::Display for SinkError {
             SinkError::Forbidden => write!(f, "your role does not allow this"),
             SinkError::Conflict(c) => write!(f, "changed by {}, reload", c.changed_by),
             SinkError::Offline(e) => write!(f, "host not reachable: {e}"),
+            SinkError::Unknown(e) => write!(
+                f,
+                "no answer from the host, the change may or may not be saved: {e}"
+            ),
             SinkError::Tool(e) => write!(f, "{e}"),
             SinkError::Protocol(e) => write!(f, "host error: {e}"),
         }
@@ -105,7 +115,24 @@ pub struct RemoteSink {
     agent: ureq::Agent,
 }
 
-const CONNECT_TIMEOUT: Duration = Duration::from_secs(3);
+/// Whether a failed call can have reached the host.
+pub(crate) fn send_error(e: ureq::Error) -> SinkError {
+    use std::io::ErrorKind;
+    use ureq::{Error, Timeout};
+    let never_sent = match &e {
+        Error::HostNotFound | Error::ConnectionFailed | Error::BadUri(_) | Error::Tls(_) => true,
+        Error::Timeout(t) => matches!(t, Timeout::Resolve | Timeout::Connect),
+        Error::Io(io) => io.kind() == ErrorKind::ConnectionRefused,
+        _ => false,
+    };
+    if never_sent {
+        SinkError::Offline(e.to_string())
+    } else {
+        SinkError::Unknown(e.to_string())
+    }
+}
+
+pub(crate) const CONNECT_TIMEOUT: Duration = Duration::from_secs(3);
 const CALL_TIMEOUT: Duration = Duration::from_secs(30);
 
 impl RemoteSink {
@@ -171,7 +198,7 @@ impl CommandSink for RemoteSink {
             .build()
             .header("Authorization", self.auth())
             .send_json(json!({ "tool": tool, "args": args }))
-            .map_err(|e| SinkError::Offline(e.to_string()))?;
+            .map_err(send_error)?;
         let body = decode(resp)?;
         Ok(body.get("result").cloned().unwrap_or(Value::Null))
     }

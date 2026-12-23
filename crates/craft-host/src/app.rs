@@ -1,5 +1,6 @@
 //! What a craft implements to be hosted, and the conflict convention.
 
+use crate::people::Caller;
 use serde_json::{json, Value};
 use std::path::Path;
 
@@ -15,6 +16,15 @@ pub trait HostApp: Send + 'static {
     /// Run a tool as `actor` (`user:<name>` or `agent:<name>`). A stale record
     /// version must be reported with [`conflict`].
     fn call(&mut self, actor: &str, tool: &str, args: &Value) -> Result<Value, String>;
+    /// Run a tool for `caller`. A craft with roles decides here what the
+    /// caller may do; the role comes from the host, never from `args`.
+    fn call_as(&mut self, caller: &Caller, tool: &str, args: &Value) -> Result<Value, String> {
+        self.call(&caller.actor(), tool, args)
+    }
+    /// The craft's own roles, needed for [`crate::serve_people`].
+    fn app_roles(&self) -> Vec<&'static str> {
+        Vec::new()
+    }
     /// History rows newer than `since`, ascending, each with an integer `id`.
     fn events_since(&mut self, since: i64, limit: usize) -> Result<Vec<Value>, String>;
     /// Write a consistent copy of the database to `dest`.

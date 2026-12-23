@@ -7,19 +7,22 @@
 #![deny(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
 mod admin;
-mod password;
 pub mod app;
 pub mod client;
+mod client_sign_in;
 pub mod net;
+mod password;
 pub mod people;
+mod people_admin;
 pub mod server;
+mod sign_in;
 pub mod smoke;
 pub mod tokens;
 pub mod users;
 
 pub use app::{conflict, parse_conflict, Conflict, HostApp};
 pub use net::{check_bind, check_private_bind};
-pub use server::{bootstrap_owner, serve, HostConfig, ServerHandle};
+pub use server::{bootstrap_owner, serve, serve_people, HostConfig, ServerHandle};
 pub use smoke::smoke;
 
 /// Errors raised by the host itself (not by the craft's tools).

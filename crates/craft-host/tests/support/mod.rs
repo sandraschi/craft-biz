@@ -1,6 +1,7 @@
 //! NotesApp: an in-memory toy craft used to test craft-host.
 #![allow(dead_code, clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
+use craft_host::people::Caller;
 use craft_host::{conflict, HostApp};
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
@@ -111,11 +112,21 @@ impl HostApp for NotesApp {
                 json!({ "id": {"type": "integer"}, "text": {"type": "string"}, "version": {"type": "integer"} }),
                 &["id", "text"],
             ),
+            craft_biz::mcp::tool("notes_whoami", "Who is calling", json!({}), &[]),
             craft_biz::mcp::tool("notes_boom", "Panics", json!({}), &[]),
         ]
     }
     fn is_read_only(&self, tool: &str) -> bool {
-        tool == "notes_list"
+        matches!(tool, "notes_list" | "notes_whoami")
+    }
+    fn app_roles(&self) -> Vec<&'static str> {
+        vec!["ceo", "ops"]
+    }
+    fn call_as(&mut self, caller: &Caller, tool: &str, args: &Value) -> Result<Value, String> {
+        if tool == "notes_whoami" {
+            return Ok(json!({ "name": caller.name, "role": caller.role }));
+        }
+        self.call(&caller.actor(), tool, args)
     }
     fn call(&mut self, actor: &str, tool: &str, args: &Value) -> Result<Value, String> {
         match tool {
