@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 0.3.9 - 2026-12-23
+
 - New `craft_biz_ui::form`: the schema form of the command palette as a module of its own (`Kind`, `Field`, `Form`; `palette` re-exports them). `Form::ui` draws the fields into any `Ui`, so a view can show a tool's form itself. New field kinds from the schema's `format`: `date` (typed DD.MM.YYYY or ISO, sent as ISO), `money-cents` (typed "1.250,50", sent as integer cents) and `multiline`. A problem shows next to its field while typing. `Form::kind`, `Form::options` (pick list of existing keys), `Form::label`, `Form::set_cents`. Money is opt-in by `format`: an integer argument named `..._cents` stays a whole number. Breaking for code that builds `palette::Field` by hand (new field `label`) or matches `palette::Kind` exhaustively (new variants `Date`, `Money`, `Text`).
 - New `craft_biz_ui::resource`: declare a record type once (`Resource`: key field, `Column`s, create tool, row `Action`s) and get the list screen: toolbar, the actions of the selected row, row count, Copy CSV, the sortable virtual table filtered by the window's search box (`Resource::show`) and the detail pane (`Resource::detail`). Rows are JSON objects. Column kinds: text, strong, weak, mono, int, cents, date, person, or a cell computed from the row. Actions open the tool's form prefilled from the row, run it, or ask first; `on_open` fires on double-click. Buttons carry automation ids. First user: stockcraft's Inventory view. Plan: `mcp-central-docs/projects/craft-fleet-expansion/CRAFT_BIZ_UI_EXTENSION_PLAN.md`.
 - `Frame::queued_calls` and `Frame::queued_forms`: what a view queued in this frame, for tests of views.
