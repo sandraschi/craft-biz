@@ -49,6 +49,9 @@ pub struct User {
     pub role: Role,
     pub disabled: bool,
     pub is_agent: bool,
+    /// The craft's own role, as text this crate does not interpret. Empty for
+    /// users made without one.
+    pub app_role: String,
 }
 
 impl User {
@@ -63,24 +66,28 @@ impl User {
 }
 
 pub struct UserStore {
-    conn: Connection,
+    pub(crate) conn: Connection,
 }
 
 fn db(e: rusqlite::Error) -> HostError {
     HostError::Db(e.to_string())
 }
 
-fn hash(raw: &str) -> String {
+pub(crate) fn hash(raw: &str) -> String {
     hex::encode(Sha256::digest(raw.as_bytes()))
 }
 
-fn new_token() -> Result<String, HostError> {
-    let mut bytes = [0u8; 32];
+pub(crate) fn random_hex<const N: usize>() -> Result<String, HostError> {
+    let mut bytes = [0u8; N];
     getrandom::fill(&mut bytes).map_err(|e| HostError::Io(format!("random: {e}")))?;
-    Ok(format!("{TOKEN_PREFIX}{}", hex::encode(bytes)))
+    Ok(hex::encode(bytes))
 }
 
-fn validate_name(name: &str) -> Result<(), HostError> {
+fn new_token() -> Result<String, HostError> {
+    Ok(format!("{TOKEN_PREFIX}{}", random_hex::<32>()?))
+}
+
+pub(crate) fn validate_name(name: &str) -> Result<(), HostError> {
     let ok = (1..=32).contains(&name.len())
         && name
             .bytes()
@@ -95,23 +102,47 @@ fn validate_name(name: &str) -> Result<(), HostError> {
     }
 }
 
-fn row_to_user(r: &rusqlite::Row<'_>) -> rusqlite::Result<(i64, String, String, bool, bool)> {
-    Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?))
+type UserRow = (i64, String, String, bool, bool, String);
+
+fn row_to_user(r: &rusqlite::Row<'_>) -> rusqlite::Result<UserRow> {
+    Ok((
+        r.get(0)?,
+        r.get(1)?,
+        r.get(2)?,
+        r.get(3)?,
+        r.get(4)?,
+        r.get(5)?,
+    ))
 }
 
-fn to_user(t: (i64, String, String, bool, bool)) -> Result<User, HostError> {
+fn to_user(t: UserRow) -> Result<User, HostError> {
     Ok(User {
         id: t.0,
         name: t.1,
         role: t.2.parse()?,
         disabled: t.3,
         is_agent: t.4,
+        app_role: t.5,
     })
+}
+
+/// Files made before the craft roles have no `app_role` column.
+fn add_app_role(conn: &mut Connection) -> rusqlite::Result<()> {
+    let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+    let there: i64 = tx.query_row(
+        "SELECT COUNT(*) FROM pragma_table_info('users') WHERE name = 'app_role'",
+        [],
+        |r| r.get(0),
+    )?;
+    if there == 0 {
+        tx.execute_batch("ALTER TABLE users ADD COLUMN app_role TEXT NOT NULL DEFAULT ''")?;
+    }
+    tx.commit()
 }
 
 impl UserStore {
     pub fn open(path: &Path) -> Result<Self, HostError> {
-        let conn = Connection::open(path).map_err(db)?;
+        let mut conn = Connection::open(path).map_err(db)?;
         conn.execute_batch(
             "PRAGMA journal_mode=WAL;
              CREATE TABLE IF NOT EXISTS users (
@@ -125,6 +156,8 @@ impl UserStore {
              );",
         )
         .map_err(db)?;
+        add_app_role(&mut conn).map_err(db)?;
+        crate::people::create_tables(&conn).map_err(db)?;
         Ok(UserStore { conn })
     }
 
@@ -163,18 +196,22 @@ impl UserStore {
         Ok((user, token))
     }
 
-    fn get(&self, name: &str) -> Result<User, HostError> {
-        let t = self
-            .conn
+    pub(crate) fn get(&self, name: &str) -> Result<User, HostError> {
+        self.find(name)?
+            .ok_or_else(|| HostError::Invalid(format!("no user {name:?}")))
+    }
+
+    pub(crate) fn find(&self, name: &str) -> Result<Option<User>, HostError> {
+        self.conn
             .query_row(
-                "SELECT id, name, role, disabled, is_agent FROM users WHERE name = ?1",
+                "SELECT id, name, role, disabled, is_agent, app_role FROM users WHERE name = ?1",
                 [name],
                 row_to_user,
             )
             .optional()
             .map_err(db)?
-            .ok_or_else(|| HostError::Invalid(format!("no user {name:?}")))?;
-        to_user(t)
+            .map(to_user)
+            .transpose()
     }
 
     /// The enabled user holding this token, if any.
@@ -185,7 +222,7 @@ impl UserStore {
         let t = self
             .conn
             .query_row(
-                "SELECT id, name, role, disabled, is_agent FROM users WHERE token_sha256 = ?1 AND disabled = 0",
+                "SELECT id, name, role, disabled, is_agent, app_role FROM users WHERE token_sha256 = ?1 AND disabled = 0",
                 [hash(raw_token)],
                 row_to_user,
             )
@@ -238,6 +275,11 @@ impl UserStore {
                 params![disabled, name],
             )
             .map_err(db)?;
+        if disabled {
+            self.conn
+                .execute("DELETE FROM sessions WHERE user_id = ?1", [user.id])
+                .map_err(db)?;
+        }
         Ok(())
     }
 
@@ -258,7 +300,7 @@ impl UserStore {
     pub fn list(&self) -> Result<Vec<User>, HostError> {
         let mut stmt = self
             .conn
-            .prepare("SELECT id, name, role, disabled, is_agent FROM users ORDER BY name")
+            .prepare("SELECT id, name, role, disabled, is_agent, app_role FROM users ORDER BY name")
             .map_err(db)?;
         let rows = stmt.query_map([], row_to_user).map_err(db)?;
         rows.map(|r| r.map_err(db).and_then(to_user)).collect()

@@ -21,6 +21,7 @@ sha2.workspace = true
 getrandom.workspace = true
 hex.workspace = true
 keyring-core.workspace = true
+scrypt.workspace = true
 
 [target.'cfg(windows)'.dependencies]
 windows-native-keyring-store.workspace = true

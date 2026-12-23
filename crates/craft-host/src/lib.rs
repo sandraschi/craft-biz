@@ -10,6 +10,7 @@ mod admin;
 pub mod app;
 pub mod client;
 pub mod net;
+pub mod people;
 pub mod server;
 pub mod smoke;
 pub mod tokens;
