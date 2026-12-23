@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- craft-host: sign-in for people. `serve_people` starts a host where each person signs in with a password on a device an owner approved; sessions end after 12 hours, and at once when the device is locked or the person disabled. Owners invite with a code that works once and for a day (`host_person_invite`, `host_person_reset`, `host_device_invite`), and manage roles, devices and agents (`host_person_role`, `host_device_list`, `host_device_approve`, `host_device_lock`, `host_agent_create`). Five wrong passwords block that device for 15 minutes. Listens on this PC or a Tailscale address only, since the connection itself is not encrypted. `serve` with tokens works as before.
+- craft-host: `HostApp::call_as` gives the craft the caller with the craft's own role, `HostApp::app_roles` names the roles, `HostApp::events_since_as` lets it filter the history by caller. All have defaults, no craft has to change.
+- craft-host: `RemoteSink::call` reports a call that was sent but not answered as `SinkError::Unknown`; it used to be `Offline`, as if nothing had happened. An answer that breaks off after `200` is `Unknown` too; it used to count as success without a result. Breaking for code that matches every `SinkError`. dealcraft's CLI returns exit code 1, not 3, for such a call until it handles `Unknown`.
+- craft-host: a call that waited for the craft, and an open `/events` poll, check the caller again before they go on. A token rotated or a user disabled meanwhile now gets 401.
+- craft-host: `people::recover_owner` makes a code on the host PC that lets an owner back in who lost the device or password, and gives a store with only tokens its first owner. Under people sign-in the last owner who can sign in cannot be disabled, demoted or have their last device locked.
+- craft-host: a users file gets new tables and a column when it is opened. Older versions can still read it.
+
 ## 0.3.10 - 2026-12-23
 
 - Tax keys for a business that buys or sells across the border: `RC20` (service received from a business abroad, the tax passes to the recipient; U30 lines 057 and 066), `IGL` (goods to a business in another EU country, line 017), `EXP` (export, line 011), `KU` (exempt small business, line 016) and `NSTB` (service to a business abroad, not taxable in Austria and not in the U30). `TaxKey::label()` gives one line per key. Seed chart: 2515, 3515, 4100, 4110, 4120, 7655. Breaking for code that builds `U30Fields` or matches every `TaxKey`: new fields `total_kz` and `owed_tax_kz`, five new keys. Import VAT (lines 061 and 083) has no key yet.

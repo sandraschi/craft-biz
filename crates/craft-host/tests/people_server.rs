@@ -17,6 +17,7 @@ struct Team {
     _dir: tempfile::TempDir,
     users_db: std::path::PathBuf,
     url: String,
+    bootstrap: String,
     joe_device: String,
     joe: Session,
 }
@@ -43,6 +44,7 @@ fn team() -> Team {
         _dir: dir,
         users_db,
         url,
+        bootstrap: code,
         joe_device: joined.device_key,
         joe,
     }
@@ -56,10 +58,7 @@ impl Team {
     fn device_of(&self, name: &str) -> i64 {
         let (_, b) = self.owner("host_device_list", json!({}));
         let all = b["result"]["devices"].as_array().unwrap().clone();
-        all.iter()
-            .filter(|d| d["person"] == name)
-            .next_back()
-            .unwrap()["id"]
+        all.iter().rfind(|d| d["person"] == name).unwrap()["id"]
             .as_i64()
             .unwrap()
     }
@@ -256,6 +255,124 @@ fn without_people_sign_in_the_routes_are_not_there() {
     assert_eq!(cmd(&h.url, owner, "host_person_invite", invite).0, 404);
 }
 
+/// Four at a time, as many as one address may have waiting.
+#[test]
+fn guessing_in_parallel_gives_no_extra_guesses() {
+    let t = team();
+    let mut refused = 0;
+    for _ in 0..3 {
+        let round: Vec<_> = std::thread::scope(|s| {
+            let guesses: Vec<_> = (0..4)
+                .map(|_| s.spawn(|| sign_in(&t.url, "joe", "not the password", &t.joe_device)))
+                .collect();
+            guesses.into_iter().map(|g| g.join().unwrap()).collect()
+        });
+        refused += round
+            .iter()
+            .filter(|r| **r == Err(SignInFailure::Refused))
+            .count();
+    }
+    assert_eq!(refused, 5);
+}
+
+#[test]
+fn a_locked_device_gets_nothing_from_a_poll_that_was_open() {
+    let t = team();
+    let anna = t.member("anna", "ops");
+    let id = t.device_of("anna");
+    let mut sink = RemoteSink::new(&t.url, &anna.key).unwrap();
+    let poll = std::thread::spawn(move || sink.events_since(0, 20));
+    std::thread::sleep(std::time::Duration::from_millis(400));
+    assert!(!poll.is_finished(), "the poll waits for a change");
+    assert_eq!(t.owner("host_device_lock", json!({"id": id})).0, 200);
+    let put = json!({"id": 1, "text": "after the lock"});
+    assert_eq!(t.owner("notes_put", put).0, 200);
+    assert_eq!(poll.join().unwrap(), Err(SinkError::Unauthorized));
+}
+
+#[test]
+fn a_change_waiting_in_line_is_dropped_when_its_device_is_locked() {
+    let t = team();
+    let anna = t.member("anna", "ops");
+    let id = t.device_of("anna");
+    let pause = || std::thread::sleep(std::time::Duration::from_millis(250));
+    let put = json!({"id": 1, "text": "too late"});
+    let status = std::thread::scope(|s| {
+        s.spawn(|| t.owner("notes_whoami", json!({"hold_ms": 1500})));
+        pause();
+        let late = s.spawn(|| cmd(&t.url, Some(&anna.key), "notes_put", put).0);
+        pause();
+        assert_eq!(t.owner("host_device_lock", json!({"id": id})).0, 200);
+        assert!(!late.is_finished(), "the change is still waiting");
+        late.join().unwrap()
+    });
+    assert_eq!(status, 401);
+}
+
+#[test]
+fn an_agent_that_was_an_owner_may_not_use_the_owner_tools() {
+    let t = team();
+    let mut store = craft_host::users::UserStore::open(&t.users_db).unwrap();
+    let (_, token) = store
+        .create("bot", craft_host::users::Role::Owner, true)
+        .unwrap();
+    assert_eq!(cmd(&t.url, Some(&token), "notes_list", json!({})).0, 200);
+    assert_eq!(
+        cmd(&t.url, Some(&token), "host_device_list", json!({})).0,
+        403
+    );
+}
+
+#[test]
+fn an_owner_cannot_lock_themselves_out() {
+    let t = team();
+    let id = t.device_of("joe");
+    assert_eq!(t.owner("host_device_lock", json!({"id": id})).0, 422);
+    let disable = json!({"name": "joe", "disabled": true});
+    assert_eq!(t.owner("host_user_disable", disable).0, 422);
+    let resign = json!({"name": "joe", "role": "ops", "owner": false});
+    assert_eq!(t.owner("host_person_role", resign).0, 422);
+    let (_, b) = t.owner("notes_whoami", json!({}));
+    assert_eq!(b["result"]["role"], "ceo");
+}
+
+#[test]
+fn a_session_key_is_not_sent_unencrypted_over_the_office_network() {
+    let sink = RemoteSink::new("http://192.168.1.5:9", "cs_x");
+    assert!(matches!(sink, Err(SinkError::Protocol(m)) if m.contains("Tailscale")));
+    // A token host in the office network works as it did.
+    assert!(RemoteSink::new("http://192.168.1.5:9", "ch_x").is_ok());
+}
+
+/// The whole sign-in with a proxy set, which would read all of it.
+#[test]
+fn a_proxy_does_not_get_the_password_or_the_session() {
+    let proxy = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    proxy.set_nonblocking(true).unwrap();
+    let url = format!("http://{}", proxy.local_addr().unwrap());
+    let mut child = std::process::Command::new(std::env::current_exe().unwrap());
+    child.args(["--exact", "a_whole_sign_in", "--ignored"]);
+    for name in ["HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY"] {
+        child.env(name, &url).env(name.to_lowercase(), &url);
+    }
+    child.env_remove("NO_PROXY").env_remove("no_proxy");
+    let mut child = child
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .spawn()
+        .unwrap();
+    let mut asked = false;
+    let status = loop {
+        asked |= proxy.accept().is_ok();
+        if let Some(status) = child.try_wait().unwrap() {
+            break status;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    };
+    assert!(!asked, "the proxy was used");
+    assert!(status.success());
+}
+
 /// Runs [`a_whole_sign_in`] in a process of its own and reads its log.
 #[test]
 fn the_request_log_has_no_secret() {
@@ -271,7 +388,7 @@ fn the_request_log_has_no_secret() {
         .lines()
         .filter_map(|l| l.split_once("SECRET ").map(|(_, s)| s.trim()))
         .collect();
-    assert_eq!(secrets.len(), 4);
+    assert_eq!(secrets.len(), 7);
     for s in secrets {
         assert!(!log.contains(s), "a secret is in the log");
     }
@@ -285,8 +402,21 @@ fn a_whole_sign_in() {
     let code = b["result"]["code"].as_str().unwrap().to_string();
     let _ = join(&t.url, &code, "a wrong password", "PC");
     let _ = sign_in(&t.url, "joe", "a wrong password", &t.joe_device);
+    let bot = json!({"name": "bot", "role": "ops"});
+    let (_, b) = t.owner("host_agent_create", bot);
+    let token = b["result"]["token"].as_str().unwrap();
+    let mut sink = RemoteSink::new(&t.url, &t.joe.key).unwrap();
+    sink.call("notes_list", &json!({})).unwrap();
     println!();
-    for s in [PW, code.as_str(), &t.joe_device, &t.joe.key] {
+    for s in [
+        PW,
+        "a wrong password",
+        code.as_str(),
+        &t.bootstrap,
+        &t.joe_device,
+        &t.joe.key,
+        token,
+    ] {
         println!("SECRET {s}");
     }
 }

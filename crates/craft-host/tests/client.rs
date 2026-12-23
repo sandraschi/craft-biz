@@ -167,3 +167,39 @@ fn a_connection_cut_after_sending_is_unknown_not_offline() {
     assert!(matches!(r, Err(SinkError::Unknown(_))), "{r:?}");
     assert!(!host.join().unwrap(), "the call was sent twice");
 }
+
+/// Nothing left this PC, so nobody has to look whether it was saved.
+#[test]
+fn a_call_that_never_left_is_offline() {
+    let gone = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let closed = format!("http://{}", gone.local_addr().unwrap());
+    drop(gone);
+    for url in ["http://no-such-host.invalid:9", &closed] {
+        let mut sink = RemoteSink::new(url, "ch_x").unwrap();
+        let r = sink.call("notes_put", &json!({"id": 1, "text": "a"}));
+        assert!(matches!(r, Err(SinkError::Offline(_))), "{url}: {r:?}");
+    }
+}
+
+/// The head of the answer arrived, the rest did not.
+#[test]
+fn half_an_answer_is_not_a_success() {
+    use std::io::{Read, Write};
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://{}", listener.local_addr().unwrap());
+    let host = std::thread::spawn(move || {
+        let (mut conn, _) = listener.accept().unwrap();
+        let mut got = Vec::new();
+        while !String::from_utf8_lossy(&got).contains("notes_put") {
+            let mut buf = [0u8; 4096];
+            let n = conn.read(&mut buf).unwrap();
+            got.extend_from_slice(&buf[..n]);
+        }
+        let half = b"HTTP/1.1 200 OK\r\nContent-Length: 50\r\n\r\n{\"ok\"";
+        conn.write_all(half).unwrap();
+    });
+    let mut sink = RemoteSink::new(&url, "ch_x").unwrap();
+    let r = sink.call("notes_put", &json!({"id": 1, "text": "a"}));
+    assert!(matches!(r, Err(SinkError::Unknown(_))), "{r:?}");
+    host.join().unwrap();
+}

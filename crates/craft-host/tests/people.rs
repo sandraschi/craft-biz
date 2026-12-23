@@ -2,7 +2,7 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
 use chrono::{DateTime, Duration, TimeZone, Utc};
-use craft_host::people::{People, SignInError};
+use craft_host::people::{recover_owner, People, SignInError};
 use craft_host::users::{Role, UserStore};
 use craft_host::HostError;
 use std::path::PathBuf;
@@ -52,11 +52,7 @@ impl Fixture {
 
     fn device_of(&self, name: &str) -> i64 {
         let all = self.p.devices().unwrap();
-        all.iter()
-            .filter(|d| d.person == name)
-            .next_back()
-            .unwrap()
-            .id
+        all.iter().rfind(|d| d.person == name).unwrap().id
     }
 }
 
@@ -150,7 +146,9 @@ fn unknown_person_wrong_password_and_unknown_device_look_the_same() {
 fn five_wrong_passwords_block_that_device_for_15_minutes_and_no_other() {
     let mut f = fixture();
     let (anna, _) = f.join("anna", true);
-    let joe = f.joe.clone();
+    let code = f.p.invite_device("anna", t0()).unwrap();
+    let other = f.p.join(&code, PW2, "Home PC", t0()).unwrap().device_key;
+    f.p.approve_device(f.device_of("anna")).unwrap();
     for _ in 0..5 {
         assert_eq!(
             f.p.sign_in("anna", PW, &anna, t0()),
@@ -162,7 +160,7 @@ fn five_wrong_passwords_block_that_device_for_15_minutes_and_no_other() {
         f.p.sign_in("anna", PW2, &anna, t0()),
         Err(SignInError::Blocked { until })
     );
-    assert!(f.p.sign_in("joe", PW, &joe, t0()).is_ok());
+    assert!(f.p.sign_in("anna", PW2, &other, t0()).is_ok());
     assert!(f.p.sign_in("anna", PW2, &anna, until).is_ok());
 }
 
@@ -338,4 +336,59 @@ fn an_agent_gets_a_role_but_no_invitation() {
     );
     assert!(f.p.invite_reset("bot", t0()).is_err());
     assert!(f.p.invite_device("bot", t0()).is_err());
+}
+
+/// Somebody who can sign in must be left to approve devices.
+#[test]
+fn the_last_owner_who_can_sign_in_cannot_be_shut_out() {
+    let mut f = fixture();
+    let joe_pc = f.device_of("joe");
+    // An owner whose device still waits can approve nobody.
+    let code = f.p.invite("anna", Role::Owner, "ceo", t0()).unwrap();
+    f.p.join(&code, PW2, "Laptop", t0()).unwrap();
+    assert!(f.p.lock_device(joe_pc).is_err());
+    assert!(f.p.set_disabled("joe", true).is_err());
+    assert!(f.p.set_role("joe", Role::Member).is_err());
+    let joe = f.joe.clone();
+    let s = f.p.sign_in("joe", PW, &joe, t0()).unwrap();
+    let caller = f.p.caller(&s.key, t0()).unwrap().unwrap();
+    assert_eq!(caller.host_role, Role::Owner);
+    // Once she can sign in, he may go.
+    f.p.approve_device(f.device_of("anna")).unwrap();
+    f.p.lock_device(joe_pc).unwrap();
+    assert_eq!(f.p.caller(&s.key, t0()), Ok(None));
+    f.p.set_disabled("joe", true).unwrap();
+}
+
+#[test]
+fn an_owner_who_lost_everything_gets_back_in_from_the_server() {
+    let mut f = fixture();
+    let joe = f.joe.clone();
+    let old = f.p.sign_in("joe", PW, &joe, t0()).unwrap();
+    let code = recover_owner(&f.path, "joe", "ceo").unwrap();
+    let now = Utc::now();
+    let joined = f.p.join(&code, PW2, "New PC", now).unwrap();
+    assert!(joined.approved);
+    assert!(f.p.sign_in("joe", PW2, &joined.device_key, now).is_ok());
+    // The old password is worth nothing on the lost PC, nor is its session.
+    assert_eq!(f.p.caller(&old.key, t0()), Ok(None));
+    assert_eq!(f.p.sign_in("joe", PW, &joe, now), Err(SignInError::Refused));
+    // An agent never becomes an owner this way.
+    f.p.create_agent("bot", "ops").unwrap();
+    assert!(recover_owner(&f.path, "bot", "ceo").is_err());
+}
+
+/// A store that had only tokens has no owner who could invite anyone.
+#[test]
+fn a_token_store_gets_its_first_owner_from_the_server() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("users.db");
+    let mut store = UserStore::open(&path).unwrap();
+    store.create("joe", Role::Owner, false).unwrap();
+    let code = recover_owner(&path, "joe", "ceo").unwrap();
+    let mut p = People::open(&path).unwrap();
+    let now = Utc::now();
+    let joined = p.join(&code, PW, "Office PC", now).unwrap();
+    let s = p.sign_in("joe", PW, &joined.device_key, now).unwrap();
+    assert_eq!(s.role, "ceo");
 }

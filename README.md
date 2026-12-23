@@ -60,6 +60,19 @@ only writer; everyone else calls the craft's own tools over HTTP. First user:
 dealcraft. taskcraft's Tier 10 is meant to plug into the same crate.
 Design: `mcp-central-docs/projects/craft-fleet-expansion/specs/2026-12-03-dealcraft-and-craft-host-design.md`.
 
+**Two ways to sign in**
+
+- `serve`: every user has a token (dealcraft).
+- `serve_people`: people sign in with a password on an approved device, agents have
+  tokens. The craft names its roles in `HostApp::app_roles` and gets the caller's
+  role in `HostApp::call_as`. The host listens on this PC or a Tailscale address
+  only. No craft uses this yet; SMBCraft is the first planned one (plan:
+  `mcp-central-docs/projects/smbcraft/2026-12-23-sign-in-and-server-plan.md`).
+  A first owner joins with the code from `people::bootstrap_person`; an owner who
+  lost device or password gets back in with `people::recover_owner`, on the host PC
+  only. Limit: 100.64/10 is taken for Tailscale. Some internet providers use the
+  same range, so do not bind to an address that is not this PC's Tailscale one.
+
 **Adopting it in a craft**
 
 1. Implement `craft_host::HostApp` (name, version, tools, `is_read_only`,
@@ -91,6 +104,8 @@ Design: `mcp-central-docs/projects/craft-fleet-expansion/specs/2026-12-03-dealcr
   SHA-256 only. Clients keep them in Windows Credential Manager
   (`craft_host::tokens`). Never logged, never in a URL.
 - The craft records the real actor (`user:<name>` or `agent:<name>`).
+- A call that was sent but not answered is `SinkError::Unknown`: read the state,
+  do not send it again unasked.
 - A client that loses the host gets `SinkError::Offline`; the craft UI goes
   read-only. There is no offline edit queue.
 
@@ -100,9 +115,9 @@ v0.1.0, 51 tests (33 kernel, 18 UI incl. headless drag and drop and menu parity)
 Real logic throughout; nothing here is a demo or stub. The EKR seed chart is
 data to be checked against your Steuerberater's chart, not an authority.
 
-craft-host (added 2026-12-03): 34 tests (9 unit, 19 HTTP server, 5 client,
-1 smoke) plus 1 ignored test against the real Windows Credential Manager.
-Not yet used by a craft; dealcraft is the first planned user.
+craft-host (added 2026-12-03): 77 tests (12 unit, 19 token server,
+18 sign-in rules, 19 sign-in over HTTP, 8 client, 1 smoke) plus 1 ignored test against the real Windows Credential Manager.
+Used by dealcraft (tokens). Sign-in for people is not used by a craft yet.
 
 ## Planned: skills and in-app chat (2026-11-14, not built)
 

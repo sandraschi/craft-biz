@@ -61,6 +61,7 @@ impl Harness {
 pub fn agent() -> ureq::Agent {
     ureq::Agent::config_builder()
         .http_status_as_error(false)
+        .proxy(None)
         .build()
         .into()
 }
@@ -124,6 +125,9 @@ impl HostApp for NotesApp {
     }
     fn call_as(&mut self, caller: &Caller, tool: &str, args: &Value) -> Result<Value, String> {
         if tool == "notes_whoami" {
+            // Keeps the craft busy, as a long command would.
+            let ms = args["hold_ms"].as_u64().unwrap_or(0);
+            std::thread::sleep(std::time::Duration::from_millis(ms));
             return Ok(json!({ "name": caller.name, "role": caller.role }));
         }
         self.call(&caller.actor(), tool, args)
