@@ -103,11 +103,13 @@ pub fn seed_accounts() -> Vec<SeedAccount> {
         acc(2000, "Lieferforderungen Inland", Asset, None),
         acc(2500, "Vorsteuer", Asset, None),
         acc(2510, "Vorsteuer ig. Erwerb", Asset, None),
+        acc(2515, "Vorsteuer Reverse Charge", Asset, None),
         acc(2700, "Kassa", Asset, None),
         acc(2800, "Bank", Asset, None),
         acc(3300, "Lieferverbindlichkeiten Inland", Liability, None),
         acc(3500, "Umsatzsteuer", Liability, None),
         acc(3510, "Umsatzsteuer ig. Erwerb", Liability, None),
+        acc(3515, "Umsatzsteuer Reverse Charge", Liability, None),
         acc(3520, "Verrechnungskonto Finanzamt", Liability, None),
         acc(
             3540,
@@ -119,6 +121,24 @@ pub fn seed_accounts() -> Vec<SeedAccount> {
         acc(4000, "Umsatzerlöse 20%", Revenue, Some(U20)),
         acc(4010, "Umsatzerlöse 10%", Revenue, Some(U10)),
         acc(4013, "Umsatzerlöse 13%", Revenue, Some(U13)),
+        acc(
+            4100,
+            "Erlöse ig. Lieferungen (steuerfrei)",
+            Revenue,
+            Some(IGL),
+        ),
+        acc(
+            4110,
+            "Erlöse Ausfuhrlieferungen (steuerfrei)",
+            Revenue,
+            Some(EXP),
+        ),
+        acc(
+            4120,
+            "Erlöse Leistungen im Ausland (nicht steuerbar)",
+            Revenue,
+            Some(NSTB),
+        ),
         acc(5000, "Wareneinsatz", Expense, Some(V20)),
         acc(5800, "Fremdleistungen", Expense, Some(V20)),
         acc(6200, "Gehälter", Expense, None),
@@ -135,6 +155,12 @@ pub fn seed_accounts() -> Vec<SeedAccount> {
         acc(7400, "Miete", Expense, Some(V20)),
         acc(7600, "Büromaterial", Expense, Some(V20)),
         acc(7650, "Software und Lizenzen", Expense, Some(V20)),
+        acc(
+            7655,
+            "Software und Dienste aus dem Ausland (Reverse Charge)",
+            Expense,
+            Some(RC20),
+        ),
         acc(7700, "Versicherungen", Expense, None),
         acc(7750, "Rechts- und Beratungsaufwand", Expense, Some(V20)),
         acc(7790, "Spesen des Geldverkehrs", Expense, None),
@@ -172,6 +198,21 @@ pub enum TaxKey {
     V13,
     /// Innergemeinschaftlicher Erwerb, 20%.
     IGE20,
+    /// Service received from a business abroad where the tax passes to the
+    /// recipient (section 19 para 1 second sentence UStG), 20%: a software
+    /// subscription or cloud bill from the EU or a third country.
+    RC20,
+    /// Innergemeinschaftliche Lieferung: goods to a business in another EU
+    /// country, exempt.
+    IGL,
+    /// Ausfuhrlieferung: goods to a third country, exempt.
+    EXP,
+    /// Sales of a small business exempt under section 6 para 1 no 27 UStG.
+    KU,
+    /// Service to a business abroad, taxed where the customer is: not taxable
+    /// in Austria and not in the U30. It belongs in the recapitulative
+    /// statement when the customer is in the EU.
+    NSTB,
 }
 
 /// U30 Kennzahlen a key contributes to.
@@ -183,10 +224,14 @@ pub struct U30Fields {
     pub tax_kz: Option<&'static str>,
     /// Whether the base also counts toward KZ 000 (total supplies).
     pub in_kz_000: bool,
+    /// Kennzahl that also receives the base as a total (070 for acquisitions).
+    pub total_kz: Option<&'static str>,
+    /// Kennzahl that receives the tax owed by the recipient (057).
+    pub owed_tax_kz: Option<&'static str>,
 }
 
 impl TaxKey {
-    pub const ALL: [TaxKey; 7] = [
+    pub const ALL: [TaxKey; 12] = [
         TaxKey::U20,
         TaxKey::U10,
         TaxKey::U13,
@@ -194,59 +239,103 @@ impl TaxKey {
         TaxKey::V10,
         TaxKey::V13,
         TaxKey::IGE20,
+        TaxKey::RC20,
+        TaxKey::IGL,
+        TaxKey::EXP,
+        TaxKey::KU,
+        TaxKey::NSTB,
     ];
 
     pub fn rate_pct(self) -> u32 {
         match self {
-            TaxKey::U20 | TaxKey::V20 | TaxKey::IGE20 => 20,
+            TaxKey::U20 | TaxKey::V20 | TaxKey::IGE20 | TaxKey::RC20 => 20,
             TaxKey::U10 | TaxKey::V10 => 10,
             TaxKey::U13 | TaxKey::V13 => 13,
+            TaxKey::IGL | TaxKey::EXP | TaxKey::KU | TaxKey::NSTB => 0,
         }
     }
 
     pub fn direction(self) -> TaxDirection {
         match self {
-            TaxKey::U20 | TaxKey::U10 | TaxKey::U13 => TaxDirection::Output,
+            TaxKey::U20
+            | TaxKey::U10
+            | TaxKey::U13
+            | TaxKey::IGL
+            | TaxKey::EXP
+            | TaxKey::KU
+            | TaxKey::NSTB => TaxDirection::Output,
             TaxKey::V20 | TaxKey::V10 | TaxKey::V13 => TaxDirection::Input,
-            TaxKey::IGE20 => TaxDirection::ReverseCharge,
+            TaxKey::IGE20 | TaxKey::RC20 => TaxDirection::ReverseCharge,
         }
     }
 
     /// Account(s) the generated tax line(s) go to: (output account, input account).
     pub fn tax_accounts(self) -> (Option<u32>, Option<u32>) {
-        match self.direction() {
-            TaxDirection::Output => (Some(3500), None),
-            TaxDirection::Input => (None, Some(2500)),
-            TaxDirection::ReverseCharge => (Some(3510), Some(2510)),
+        match (self, self.direction()) {
+            (TaxKey::RC20, _) => (Some(3515), Some(2515)),
+            (_, TaxDirection::Output) => (Some(3500), None),
+            (_, TaxDirection::Input) => (None, Some(2500)),
+            (_, TaxDirection::ReverseCharge) => (Some(3510), Some(2510)),
         }
     }
 
-    pub fn u30(self) -> U30Fields {
+    /// One line for a person choosing a key.
+    pub fn label(self) -> &'static str {
         match self {
-            TaxKey::U20 => U30Fields {
-                base_kz: Some("022"),
-                tax_kz: None,
-                in_kz_000: true,
-            },
-            TaxKey::U10 => U30Fields {
-                base_kz: Some("029"),
-                tax_kz: None,
-                in_kz_000: true,
-            },
-            TaxKey::U13 => U30Fields {
-                base_kz: Some("006"),
-                tax_kz: None,
-                in_kz_000: true,
-            },
+            TaxKey::U20 => "Sales 20 %",
+            TaxKey::U10 => "Sales 10 %",
+            TaxKey::U13 => "Sales 13 %",
+            TaxKey::V20 => "Purchases 20 %, input tax",
+            TaxKey::V10 => "Purchases 10 %, input tax",
+            TaxKey::V13 => "Purchases 13 %, input tax",
+            TaxKey::IGE20 => "Goods bought from another EU country (intra-EU acquisition), 20 %",
+            TaxKey::RC20 => {
+                "Service from a business abroad, tax passes to you (reverse charge), 20 %"
+            }
+            TaxKey::IGL => "Goods sold to a business in another EU country, exempt",
+            TaxKey::EXP => "Goods exported to a third country, exempt",
+            TaxKey::KU => "Sales of an exempt small business",
+            TaxKey::NSTB => "Service to a business abroad, not taxable in Austria",
+        }
+    }
+
+    /// Kennzahlen as on the form U30 of 2026. Exempt sales count in 000 and
+    /// again in their own line, as the form deducts them there.
+    pub fn u30(self) -> U30Fields {
+        let none = U30Fields {
+            base_kz: None,
+            tax_kz: None,
+            in_kz_000: false,
+            total_kz: None,
+            owed_tax_kz: None,
+        };
+        let sale = |kz| U30Fields {
+            base_kz: Some(kz),
+            in_kz_000: true,
+            ..none
+        };
+        match self {
+            TaxKey::U20 => sale("022"),
+            TaxKey::U10 => sale("029"),
+            TaxKey::U13 => sale("006"),
+            TaxKey::IGL => sale("017"),
+            TaxKey::EXP => sale("011"),
+            TaxKey::KU => sale("016"),
+            TaxKey::NSTB => none,
             TaxKey::V20 | TaxKey::V10 | TaxKey::V13 => U30Fields {
-                base_kz: None,
                 tax_kz: Some("060"),
-                in_kz_000: false,
+                ..none
             },
             TaxKey::IGE20 => U30Fields {
                 base_kz: Some("072"),
                 tax_kz: Some("065"),
-                in_kz_000: false,
+                total_kz: Some("070"),
+                ..none
+            },
+            TaxKey::RC20 => U30Fields {
+                tax_kz: Some("066"),
+                owed_tax_kz: Some("057"),
+                ..none
             },
         }
     }
@@ -260,6 +349,11 @@ impl TaxKey {
             TaxKey::V10 => "V10",
             TaxKey::V13 => "V13",
             TaxKey::IGE20 => "IGE20",
+            TaxKey::RC20 => "RC20",
+            TaxKey::IGL => "IGL",
+            TaxKey::EXP => "EXP",
+            TaxKey::KU => "KU",
+            TaxKey::NSTB => "NSTB",
         }
     }
 
@@ -268,9 +362,8 @@ impl TaxKey {
             .into_iter()
             .find(|k| k.as_str().eq_ignore_ascii_case(s.trim()))
             .ok_or_else(|| {
-                BizError::Invalid(format!(
-                    "unknown tax key {s:?} (U20 U10 U13 V20 V10 V13 IGE20)"
-                ))
+                let known: Vec<&str> = TaxKey::ALL.iter().map(|k| k.as_str()).collect();
+                BizError::Invalid(format!("unknown tax key {s:?} ({})", known.join(" ")))
             })
     }
 }
@@ -324,6 +417,22 @@ mod tests {
         assert_eq!(TaxKey::U13.u30().base_kz, Some("006"));
         assert_eq!(TaxKey::V10.u30().tax_kz, Some("060"));
         assert_eq!(TaxKey::IGE20.direction(), TaxDirection::ReverseCharge);
+        // Every key reads back from its own name, and no two share a name.
+        for k in TaxKey::ALL {
+            assert_eq!(TaxKey::parse(k.as_str()).unwrap(), k);
+        }
+        // An exempt sale is in the total and in its own line; a service taxed
+        // abroad is in neither.
+        for k in [TaxKey::IGL, TaxKey::EXP, TaxKey::KU] {
+            assert_eq!(k.rate_pct(), 0);
+            assert!(k.u30().in_kz_000 && k.u30().base_kz.is_some(), "{k:?}");
+        }
+        assert_eq!(TaxKey::NSTB.u30().base_kz, None);
+        assert!(!TaxKey::NSTB.u30().in_kz_000);
+        // Reverse charge on a service is not an acquisition of goods.
+        assert_ne!(TaxKey::RC20.tax_accounts(), TaxKey::IGE20.tax_accounts());
+        assert_eq!(TaxKey::RC20.u30().total_kz, None);
+        assert_ne!(TaxKey::RC20.u30().tax_kz, TaxKey::IGE20.u30().tax_kz);
         assert_eq!(AccountKind::parse("revenue").unwrap(), AccountKind::Revenue);
     }
 }
