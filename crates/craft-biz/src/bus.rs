@@ -23,6 +23,10 @@ pub const MAX_EVENT_BYTES: usize = 256 * 1024;
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Event {
+    /// Version of the event format. Files written before this field existed
+    /// read as version 1.
+    #[serde(default = "first_version")]
+    pub version: u32,
     pub id: String,
     pub kind: String,
     pub source: String,
@@ -31,6 +35,40 @@ pub struct Event {
     pub payload: Value,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub error: Option<String>,
+}
+
+/// The event format this library writes, and the newest it reads.
+pub const EVENT_VERSION: u32 = 1;
+
+fn first_version() -> u32 {
+    1
+}
+
+/// A new event id: a UUID version 7, so ids sort by the time they were made.
+/// Apps that write event files themselves use this instead of a random UUID.
+pub fn new_event_id() -> String {
+    uuid::Uuid::now_v7().to_string()
+}
+
+/// SQL for the table in which an app keeps the ids of events it has applied.
+/// See [`Bus::drain_once`].
+pub const APPLIED_EVENTS_TABLE: &str = "CREATE TABLE IF NOT EXISTS bus_applied_events (
+    event_id TEXT PRIMARY KEY,
+    applied_at TEXT NOT NULL
+)";
+
+/// What one [`Bus::drain_once`] run did.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+pub struct DrainReport {
+    /// Events applied in this run.
+    pub applied: usize,
+    /// Events that had been applied before and were only acknowledged now.
+    pub repeated: usize,
+    /// Events rejected, with the reason kept in `failed/`.
+    pub rejected: usize,
+    /// Ids that could not be moved out of the inbox. They stay pending and
+    /// are settled by the next run without being applied again.
+    pub unsettled: Vec<String>,
 }
 
 /// App names and event kinds: lower-case ASCII, digits, `-`, `.`, `_`, 1-64
@@ -96,7 +134,8 @@ impl Bus {
         validate_name(source)?;
         validate_name(kind)?;
         let event = Event {
-            id: uuid::Uuid::now_v7().to_string(),
+            version: EVENT_VERSION,
+            id: new_event_id(),
             kind: kind.to_string(),
             source: source.to_string(),
             target: target.to_string(),
@@ -114,8 +153,11 @@ impl Bus {
         Ok(event)
     }
 
-    /// Waiting events for `app`, oldest first (ids are UUIDv7, so name order is time order).
-    /// Unreadable or oversized files are moved to `failed/` rather than blocking the queue.
+    /// Waiting events for `app`, oldest first by their `created` time, then by
+    /// id. The time decides, so events from a sender with random ids are still
+    /// handled in the order they were written.
+    /// Unreadable or oversized files are moved to `failed/` rather than blocking the queue,
+    /// and so are events in a newer format than this library reads.
     pub fn pending(&self, app: &str) -> Result<Vec<Event>> {
         let inbox = self.dir(app, "inbox")?;
         if !inbox.exists() {
@@ -143,7 +185,15 @@ impl Bus {
                 .and_then(|b| serde_json::from_slice::<Event>(&b).map_err(BizError::from));
             match parsed {
                 Ok(ev) if validate_id(&ev.id).is_ok() && format!("{}.json", ev.id) == name => {
-                    out.push(ev)
+                    if ev.version > EVENT_VERSION {
+                        let why = format!(
+                            "event format {} is newer than this app reads ({EVENT_VERSION}); update the app, then retry",
+                            ev.version
+                        );
+                        self.reject(app, &ev.id, &why)?;
+                    } else {
+                        out.push(ev)
+                    }
                 }
                 Ok(_) | Err(_) => {
                     let failed = self.dir(app, "failed")?;
@@ -152,7 +202,43 @@ impl Bus {
                 }
             }
         }
+        out.sort_by(|a, b| (written_at(a), &a.id).cmp(&(written_at(b), &b.id)));
         Ok(out)
+    }
+
+    /// Handles every waiting event of `app` at most once, also when an
+    /// earlier run applied an event and then could not acknowledge it, or when
+    /// two programs drain the same inbox.
+    ///
+    /// `already_applied(id)` says whether the app has applied this event
+    /// before. `apply(event)` applies it and returns `Err(reason)` to reject
+    /// it. The guarantee rests on one rule for the app: `apply` records the
+    /// event id in the same database transaction as its changes (table
+    /// [`APPLIED_EVENTS_TABLE`]), so "applied" and "recorded" cannot differ.
+    pub fn drain_once(
+        &self,
+        app: &str,
+        already_applied: impl Fn(&str) -> std::result::Result<bool, String>,
+        mut apply: impl FnMut(&Event) -> std::result::Result<(), String>,
+    ) -> Result<DrainReport> {
+        let mut report = DrainReport::default();
+        for ev in self.pending(app)? {
+            let seen = already_applied(&ev.id).map_err(BizError::Invalid)?;
+            let outcome = if seen { Ok(()) } else { apply(&ev) };
+            let settled = match &outcome {
+                Ok(()) => self.ack(app, &ev.id),
+                Err(reason) => self.reject(app, &ev.id, reason),
+            };
+            match (outcome, seen) {
+                (Ok(()), true) => report.repeated += 1,
+                (Ok(()), false) => report.applied += 1,
+                (Err(_), _) => report.rejected += 1,
+            }
+            if settled.is_err() {
+                report.unsettled.push(ev.id);
+            }
+        }
+        Ok(report)
     }
 
     /// Mark an event handled.
@@ -247,6 +333,11 @@ impl EventState {
     }
 }
 
+/// When the event was written; an unreadable time sorts first.
+fn written_at(ev: &Event) -> chrono::DateTime<chrono::FixedOffset> {
+    chrono::DateTime::parse_from_rfc3339(&ev.created).unwrap_or_default()
+}
+
 fn read_events(dir: &Path, limit: usize) -> Result<Vec<Event>> {
     if !dir.exists() {
         return Ok(Vec::new());
@@ -330,6 +421,114 @@ mod tests {
             .join(format!("{}.json", b.id));
         let ev: Event = serde_json::from_slice(&fs::read(failed).unwrap()).unwrap();
         assert_eq!(ev.error.as_deref(), Some("account 7000 closed"));
+        let _ = fs::remove_dir_all(bus.root());
+    }
+
+    /// An event file as another app would write it by hand.
+    fn write_event(bus: &Bus, app: &str, id: &str, created: &str, extra: Value) {
+        let inbox = bus.root().join(app).join("inbox");
+        fs::create_dir_all(&inbox).unwrap();
+        let mut ev = json!({ "id": id, "kind": "sale", "source": "smbcraft",
+            "target": app, "created": created, "payload": {} });
+        if let (Some(obj), Some(more)) = (ev.as_object_mut(), extra.as_object()) {
+            obj.extend(more.clone());
+        }
+        fs::write(inbox.join(format!("{id}.json")), ev.to_string()).unwrap();
+    }
+
+    #[test]
+    fn an_event_replayed_after_a_lost_acknowledgement_is_applied_once() {
+        let bus = temp_bus("once");
+        let ev = bus
+            .emit(
+                "shopcraft",
+                "stockcraft",
+                "channel.sale_committed",
+                json!({}),
+            )
+            .unwrap();
+        let inbox_file = bus
+            .root()
+            .join("stockcraft")
+            .join("inbox")
+            .join(format!("{}.json", ev.id));
+        let copy = fs::read(&inbox_file).unwrap();
+
+        let applied = std::cell::RefCell::new(Vec::<String>::new());
+        let drain = || {
+            bus.drain_once(
+                "stockcraft",
+                |id| Ok(applied.borrow().iter().any(|a| a == id)),
+                |e| {
+                    applied.borrow_mut().push(e.id.clone());
+                    Ok(())
+                },
+            )
+            .unwrap()
+        };
+        assert_eq!(drain().applied, 1);
+        // The acknowledgement was lost: the event is in the inbox again.
+        fs::write(&inbox_file, &copy).unwrap();
+        let second = drain();
+        assert_eq!((second.applied, second.repeated), (0, 1));
+        assert_eq!(applied.borrow().len(), 1);
+        assert!(bus.pending("stockcraft").unwrap().is_empty());
+        let _ = fs::remove_dir_all(bus.root());
+    }
+
+    #[test]
+    fn a_rejected_event_is_not_recorded_as_applied() {
+        let bus = temp_bus("reject");
+        bus.emit("shopcraft", "stockcraft", "sale", json!({}))
+            .unwrap();
+        let report = bus
+            .drain_once("stockcraft", |_| Ok(false), |_| Err("no such SKU".into()))
+            .unwrap();
+        assert_eq!((report.applied, report.rejected), (0, 1));
+        let failed = bus.history("stockcraft", EventState::Failed, 5).unwrap();
+        assert_eq!(failed[0].error.as_deref(), Some("no such SKU"));
+        let _ = fs::remove_dir_all(bus.root());
+    }
+
+    #[test]
+    fn events_with_random_ids_are_handled_in_the_order_they_were_written() {
+        let bus = temp_bus("order");
+        // The later event has the id that sorts first.
+        write_event(
+            &bus,
+            "stockcraft",
+            "00000000-0000-4000-8000-000000000001",
+            "2026-12-23T10:00:05+00:00",
+            json!({}),
+        );
+        write_event(
+            &bus,
+            "stockcraft",
+            "ffffffff-ffff-4fff-8fff-ffffffffffff",
+            "2026-12-23T10:00:01.5+00:00",
+            json!({}),
+        );
+        let pending = bus.pending("stockcraft").unwrap();
+        assert!(pending[0].created < pending[1].created);
+        assert_eq!(pending[0].version, 1, "a file without the field");
+        let _ = fs::remove_dir_all(bus.root());
+    }
+
+    #[test]
+    fn an_event_in_a_newer_format_is_set_aside_with_a_reason() {
+        let bus = temp_bus("newer");
+        let id = "018f0000-0000-7000-8000-000000000001";
+        write_event(
+            &bus,
+            "stockcraft",
+            id,
+            "2026-12-23T10:00:00+00:00",
+            json!({ "version": EVENT_VERSION + 1 }),
+        );
+        assert!(bus.pending("stockcraft").unwrap().is_empty());
+        let failed = bus.history("stockcraft", EventState::Failed, 5).unwrap();
+        assert_eq!(failed[0].id, id);
+        assert!(failed[0].error.is_some());
         let _ = fs::remove_dir_all(bus.root());
     }
 

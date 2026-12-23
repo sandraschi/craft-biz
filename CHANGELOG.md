@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Bus: `Bus::drain_once(app, already_applied, apply)` handles each waiting event at most once, also after a lost acknowledgement or with two programs draining one inbox. The app records the event id in the same database transaction as its changes (`bus::APPLIED_EVENTS_TABLE`); a repeated event is then only acknowledged. The `DrainReport` counts applied, repeated and rejected events and lists ids that could not be moved out of the inbox.
+- Bus: `pending` returns events by the time they were written, then by id, so events from a sender with random ids are no longer handled in random order. `bus::new_event_id()` gives senders that write files themselves a time-ordered id.
+- Bus: events carry `version` (`bus::EVENT_VERSION`, now 1; files without the field read as 1). An event in a newer format is moved to `failed/` with a reason instead of being half understood. Breaking for code that builds `bus::Event` by hand: new field `version`.
+
 ## 0.3.9 - 2026-12-23
 
 - New `craft_biz_ui::form`: the schema form of the command palette as a module of its own (`Kind`, `Field`, `Form`; `palette` re-exports them). `Form::ui` draws the fields into any `Ui`, so a view can show a tool's form itself. New field kinds from the schema's `format`: `date` (typed DD.MM.YYYY or ISO, sent as ISO), `money-cents` (typed "1.250,50", sent as integer cents) and `multiline`. A problem shows next to its field while typing. `Form::kind`, `Form::options` (pick list of existing keys), `Form::label`, `Form::set_cents`. Money is opt-in by `format`: an integer argument named `..._cents` stays a whole number. Breaking for code that builds `palette::Field` by hand (new field `label`) or matches `palette::Kind` exhaustively (new variants `Date`, `Money`, `Text`).
