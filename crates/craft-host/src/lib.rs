@@ -7,6 +7,7 @@
 #![deny(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
 mod admin;
+mod password;
 pub mod app;
 pub mod client;
 pub mod net;
@@ -17,7 +18,7 @@ pub mod tokens;
 pub mod users;
 
 pub use app::{conflict, parse_conflict, Conflict, HostApp};
-pub use net::check_bind;
+pub use net::{check_bind, check_private_bind};
 pub use server::{bootstrap_owner, serve, HostConfig, ServerHandle};
 pub use smoke::smoke;
 

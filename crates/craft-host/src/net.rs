@@ -6,11 +6,14 @@ use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
 const ALLOWED: &str =
     "localhost, LAN (10/8, 172.16/12, 192.168/16) or Tailscale (100.64/10, fd7a:115c:a1e0::/48)";
 
-fn v4_allowed(ip: Ipv4Addr) -> bool {
+/// 100.64.0.0/10: carrier-grade NAT, used by Tailscale.
+fn v4_tailscale(ip: Ipv4Addr) -> bool {
     let o = ip.octets();
-    // 100.64.0.0/10: carrier-grade NAT, used by Tailscale.
-    let cgnat = o[0] == 100 && (o[1] & 0xC0) == 64;
-    ip.is_loopback() || ip.is_private() || cgnat
+    o[0] == 100 && (o[1] & 0xC0) == 64
+}
+
+fn v4_allowed(ip: Ipv4Addr) -> bool {
+    ip.is_loopback() || ip.is_private() || v4_tailscale(ip)
 }
 
 fn v6_allowed(ip: Ipv6Addr) -> bool {
@@ -35,6 +38,27 @@ pub fn check_bind(addr: SocketAddr) -> Result<(), HostError> {
     } else {
         Err(HostError::Bind(format!(
             "{ip} is not allowed; bind to {ALLOWED}. Public and wildcard addresses are refused."
+        )))
+    }
+}
+
+/// Only this PC and Tailscale, whose connections are encrypted: for traffic
+/// with passwords in it.
+pub fn check_private_bind(addr: SocketAddr) -> Result<(), HostError> {
+    let v4 = |ip: Ipv4Addr| ip.is_loopback() || v4_tailscale(ip);
+    let allowed = match addr.ip() {
+        IpAddr::V4(ip) => v4(ip),
+        IpAddr::V6(ip) => match ip.to_ipv4_mapped() {
+            Some(ip) => v4(ip),
+            None => ip.is_loopback() || ip.segments()[..3] == [0xFD7A, 0x115C, 0xA1E0],
+        },
+    };
+    if allowed {
+        Ok(())
+    } else {
+        Err(HostError::Bind(format!(
+            "{} is not allowed; use localhost or this PC's Tailscale address (100.64/10, fd7a:115c:a1e0::/48). Passwords would cross any other network unencrypted.",
+            addr.ip()
         )))
     }
 }

@@ -8,6 +8,8 @@
 //! Hashing a password takes a fraction of a second on purpose. The `begin_*`
 //! and `finish_*` steps let the server do it without holding the store.
 
+pub use crate::password::MIN_PASSWORD_CHARS;
+use crate::password::{check_new_password, PasswordHash};
 use crate::users::{hash, random_hex, validate_name, Role, User, UserStore};
 use crate::HostError;
 use chrono::{DateTime, Duration, Utc};
@@ -19,8 +21,6 @@ use std::path::Path;
 pub const SESSION_PREFIX: &str = "cs_";
 const DEVICE_PREFIX: &str = "cd_";
 
-pub const MIN_PASSWORD_CHARS: usize = 12;
-const MAX_PASSWORD_BYTES: usize = 1024;
 const MAX_DEVICE_NAME_CHARS: usize = 64;
 const INVITATION_HOURS: i64 = 24;
 const SESSION_HOURS: i64 = 12;
@@ -183,63 +183,12 @@ pub(crate) fn create_tables(conn: &Connection) -> rusqlite::Result<()> {
     )
 }
 
-/// A salted password hash. The cost is fixed: 64 MiB, twice.
-#[derive(Clone)]
-struct PasswordHash {
-    salt: Vec<u8>,
-    hash: Vec<u8>,
-}
-
-impl PasswordHash {
-    fn compute(password: &str, salt: &[u8]) -> Result<Vec<u8>, HostError> {
-        let failed = |_| HostError::Invalid("password hashing failed".into());
-        let cost =
-            scrypt::Params::new(16, 8, 2).map_err(|_| HostError::Invalid("scrypt cost".into()))?;
-        let mut out = vec![0u8; 32];
-        scrypt::scrypt(password.as_bytes(), salt, &cost, &mut out).map_err(failed)?;
-        Ok(out)
-    }
-
-    fn new(password: &str) -> Result<Self, HostError> {
-        let mut salt = vec![0u8; 16];
-        getrandom::fill(&mut salt).map_err(|e| HostError::Io(format!("random: {e}")))?;
-        let hash = Self::compute(password, &salt)?;
-        Ok(PasswordHash { salt, hash })
-    }
-
-    /// Never matches, and takes as long as a real one.
-    fn nobody() -> Self {
-        PasswordHash {
-            salt: vec![0; 16],
-            hash: Vec::new(),
-        }
-    }
-
-    fn matches(&self, password: &str) -> Result<bool, HostError> {
-        let got = Self::compute(password, &self.salt)?;
-        let differing = got
-            .iter()
-            .zip(&self.hash)
-            .fold(0u8, |acc, (a, b)| acc | (a ^ b));
-        Ok(got.len() == self.hash.len() && differing == 0)
-    }
-}
-
 /// A code as typed: spaces, dashes and capitals do not matter.
 fn normalise_code(raw: &str) -> String {
     raw.chars()
         .filter(char::is_ascii_alphanumeric)
         .map(|c| c.to_ascii_lowercase())
         .collect()
-}
-
-fn check_new_password(password: &str) -> Result<(), HostError> {
-    if password.chars().count() < MIN_PASSWORD_CHARS || password.len() > MAX_PASSWORD_BYTES {
-        return Err(HostError::Invalid(format!(
-            "the password needs at least {MIN_PASSWORD_CHARS} characters"
-        )));
-    }
-    Ok(())
 }
 
 fn check_device_name(name: &str) -> Result<String, HostError> {
@@ -272,7 +221,7 @@ pub(crate) struct JoinAttempt {
 }
 
 pub(crate) enum JoinProof {
-    New(Vec<u8>, Vec<u8>),
+    New(PasswordHash),
     Known(bool),
 }
 
@@ -281,7 +230,7 @@ impl JoinAttempt {
     pub(crate) fn work(&self, password: &str) -> Result<JoinProof, HostError> {
         match &self.current {
             Some(current) => Ok(JoinProof::Known(current.matches(password)?)),
-            None => PasswordHash::new(password).map(|p| JoinProof::New(p.salt, p.hash)),
+            None => PasswordHash::new(password).map(JoinProof::New),
         }
     }
 }
@@ -301,13 +250,7 @@ pub(crate) struct SignInAttempt {
 
 impl SignInAttempt {
     pub(crate) fn work(&self, password: &str) -> Result<bool, SignInError> {
-        // An over-long password is hashed like any other, cut short: it can
-        // match nothing, because none that long can be set.
-        let mut end = password.len().min(MAX_PASSWORD_BYTES + 1);
-        while !password.is_char_boundary(end) {
-            end -= 1;
-        }
-        Ok(self.password.matches(&password[..end])?)
+        Ok(self.password.matches(password)?)
     }
 }
 
@@ -534,10 +477,10 @@ impl People {
         if disabled {
             return Err(HostError::Auth);
         }
-        if let JoinProof::New(salt, hash) = proof {
+        if let JoinProof::New(new) = proof {
             tx.execute(
                 "INSERT OR REPLACE INTO passwords (user_id, salt, hash) VALUES (?1, ?2, ?3)",
-                params![user_id, salt, hash],
+                params![user_id, new.salt, new.hash],
             )
             .map_err(db)?;
             tx.execute("DELETE FROM sessions WHERE user_id = ?1", [user_id])

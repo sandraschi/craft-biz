@@ -52,7 +52,11 @@ impl Fixture {
 
     fn device_of(&self, name: &str) -> i64 {
         let all = self.p.devices().unwrap();
-        all.iter().filter(|d| d.person == name).last().unwrap().id
+        all.iter()
+            .filter(|d| d.person == name)
+            .next_back()
+            .unwrap()
+            .id
     }
 }
 
