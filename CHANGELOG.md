@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 0.3.10 - 2026-12-23
+
 - Tax keys for a business that buys or sells across the border: `RC20` (service received from a business abroad, the tax passes to the recipient; U30 lines 057 and 066), `IGL` (goods to a business in another EU country, line 017), `EXP` (export, line 011), `KU` (exempt small business, line 016) and `NSTB` (service to a business abroad, not taxable in Austria and not in the U30). `TaxKey::label()` gives one line per key. Seed chart: 2515, 3515, 4100, 4110, 4120, 7655. Breaking for code that builds `U30Fields` or matches every `TaxKey`: new fields `total_kz` and `owed_tax_kz`, five new keys. Import VAT (lines 061 and 083) has no key yet.
 - Bus: `Bus::drain_once(app, already_applied, apply)` handles each waiting event at most once, also after a lost acknowledgement or with two programs draining one inbox. The app records the event id in the same database transaction as its changes (`bus::APPLIED_EVENTS_TABLE`); a repeated event is then only acknowledged. The `DrainReport` counts applied, repeated and rejected events and lists ids that could not be moved out of the inbox.
 - Bus: `pending` returns events by the time they were written, then by id, so events from a sender with random ids are no longer handled in random order. `bus::new_event_id()` gives senders that write files themselves a time-ordered id.
