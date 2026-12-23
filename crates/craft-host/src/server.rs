@@ -78,16 +78,13 @@ pub(crate) enum SignInRule {
     People,
 }
 
-/// How many sign-ins may wait for their turn.
-const MAX_WAITING_SIGN_INS: usize = 16;
-
 pub(crate) struct Shared<A> {
     pub(crate) app: Mutex<A>,
     pub(crate) people: Mutex<People>,
     pub(crate) rule: SignInRule,
     /// Held for a whole sign-in or join: one password is hashed at a time.
     pub(crate) signing_in: Mutex<()>,
-    pub(crate) waiting: Arc<tokio::sync::Semaphore>,
+    pub(crate) places: Arc<crate::sign_in::Places>,
     pub(crate) app_roles: Vec<&'static str>,
     pub(crate) app_name: String,
     pub(crate) app_version: String,
@@ -149,7 +146,7 @@ fn start<A: HostApp>(app: A, cfg: HostConfig, rule: SignInRule) -> Result<Server
         people: Mutex::new(people),
         rule,
         signing_in: Mutex::new(()),
-        waiting: Arc::new(tokio::sync::Semaphore::new(MAX_WAITING_SIGN_INS)),
+        places: Arc::default(),
         bind: local_addr,
         started: Instant::now(),
         data_dir: cfg.data_dir,
@@ -175,7 +172,12 @@ fn start<A: HostApp>(app: A, cfg: HostConfig, rule: SignInRule) -> Result<Server
                     }
                 };
                 let server = tokio::spawn(async move {
-                    if let Err(e) = axum::serve(listener, router).await {
+                    if let Err(e) = axum::serve(
+                        listener,
+                        router.into_make_service_with_connect_info::<SocketAddr>(),
+                    )
+                    .await
+                    {
                         eprintln!("[craft-host] server: {e}");
                     }
                 });
@@ -310,17 +312,22 @@ fn last_id(events: &[Value], since: i64) -> i64 {
         .unwrap_or(since)
 }
 
+/// Asks who is calling each time: a poll can be open for half a minute.
 async fn fetch_events<A: HostApp>(
     s: &Arc<Shared<A>>,
+    token: Option<String>,
     since: i64,
 ) -> Result<Vec<Value>, (u16, Value)> {
     let s2 = s.clone();
-    match tokio::task::spawn_blocking(move || lock(&s2.app).events_since(since, EVENTS_PAGE)).await
-    {
-        Ok(Ok(v)) => Ok(v),
-        Ok(Err(e)) => Err(err(422, &e)),
-        Err(_) => Err(err(500, "internal error")),
-    }
+    let fetched = tokio::task::spawn_blocking(move || {
+        let mut app = lock(&s2.app);
+        let caller = authenticate(&s2, token.as_deref())?;
+        app.events_since_as(&caller, since, EVENTS_PAGE)
+            .map_err(|e| err(422, &e))
+    });
+    fetched
+        .await
+        .unwrap_or_else(|_| Err(err(500, "internal error")))
 }
 
 /// `GET /events?since=<id>&wait=<s>`: history newer than `since`; when there
@@ -331,25 +338,19 @@ async fn events<A: HostApp>(
     Query(q): Query<EventsQuery>,
 ) -> Response {
     let token = bearer(&headers);
-    let s2 = s.clone();
-    match tokio::task::spawn_blocking(move || authenticate(&s2, token.as_deref())).await {
-        Ok(Ok(_)) => {}
-        Ok(Err((st, v))) => return reply(st, v),
-        Err(_) => return reply(500, json!({ "ok": false, "error": "internal error" })),
-    }
     let since = q.since.unwrap_or(0).max(0);
     let wait_s = q.wait.unwrap_or(0).min(MAX_WAIT_S);
     // Register for the wake-up before reading, so a write between the read
     // and the wait is not missed.
     let mut notified = std::pin::pin!(s.notify.notified());
     notified.as_mut().enable();
-    let mut evs = match fetch_events(&s, since).await {
+    let mut evs = match fetch_events(&s, token.clone(), since).await {
         Ok(v) => v,
         Err((st, v)) => return reply(st, v),
     };
     if evs.is_empty() && wait_s > 0 {
         let _ = tokio::time::timeout(Duration::from_secs(wait_s), notified).await;
-        evs = match fetch_events(&s, since).await {
+        evs = match fetch_events(&s, token, since).await {
             Ok(v) => v,
             Err((st, v)) => return reply(st, v),
         };
@@ -372,11 +373,16 @@ fn handle_cmd<A: HostApp>(
         Err((st, v)) => return (st, v, "-".into(), "-".into()),
     };
     let who = caller.name.clone();
-    let (st, v, tool) = run_cmd(s, &caller, body);
+    let (st, v, tool) = run_cmd(s, token, &caller, body);
     (st, v, who, tool)
 }
 
-fn run_cmd<A: HostApp>(s: &Shared<A>, caller: &Caller, body: &[u8]) -> (u16, Value, String) {
+fn run_cmd<A: HostApp>(
+    s: &Shared<A>,
+    token: Option<&str>,
+    caller: &Caller,
+    body: &[u8],
+) -> (u16, Value, String) {
     let req: Value = match serde_json::from_slice(body) {
         Ok(v) => v,
         Err(_) => {
@@ -400,7 +406,9 @@ fn run_cmd<A: HostApp>(s: &Shared<A>, caller: &Caller, body: &[u8]) -> (u16, Val
             .any(|t| t["name"].as_str() == Some(tool.as_str()))
         {
             err(404, &format!("unknown tool {tool}"))
-        } else if caller.host_role != Role::Owner {
+        } else if caller.host_role != Role::Owner
+            || (s.rule == SignInRule::People && caller.is_agent)
+        {
             err(403, "only owners may use host tools")
         } else {
             match crate::admin::call(s, &tool, &args) {
@@ -415,18 +423,29 @@ fn run_cmd<A: HostApp>(s: &Shared<A>, caller: &Caller, body: &[u8]) -> (u16, Val
     {
         err(404, &format!("unknown tool {tool}"))
     } else {
-        call_app(s, caller, &tool, &args)
+        call_app(s, token, &tool, &args)
     };
     (st, v, tool)
 }
 
-fn call_app<A: HostApp>(s: &Shared<A>, caller: &Caller, tool: &str, args: &Value) -> (u16, Value) {
+fn call_app<A: HostApp>(
+    s: &Shared<A>,
+    token: Option<&str>,
+    tool: &str,
+    args: &Value,
+) -> (u16, Value) {
     let mut app = lock(&s.app);
+    // Asked again, because the wait for the craft can be long and the caller
+    // may have been locked out meanwhile.
+    let caller = match authenticate(s, token) {
+        Ok(c) => c,
+        Err(refused) => return refused,
+    };
     let read_only = app.is_read_only(tool);
     if caller.host_role == Role::Viewer && !read_only {
         return err(403, "viewers may only read");
     }
-    let result = app.call_as(caller, tool, args);
+    let result = app.call_as(&caller, tool, args);
     drop(app);
     match result {
         Ok(v) => {

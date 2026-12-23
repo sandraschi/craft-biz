@@ -6,16 +6,58 @@ use crate::people::SignInError;
 use crate::server::{bearer, lock, reply, Shared};
 use crate::HostError;
 use axum::body::Bytes;
-use axum::extract::State;
+use axum::extract::{ConnectInfo, State};
 use axum::http::HeaderMap;
 use axum::response::Response;
 use axum::routing::post;
 use axum::Router;
 use chrono::Utc;
 use serde_json::{json, Value};
-use std::sync::Arc;
+use std::collections::HashMap;
+use std::net::{IpAddr, SocketAddr};
+use std::sync::{Arc, Mutex};
 
 type Reply = (u16, Value);
+
+const MAX_WAITING: usize = 16;
+const MAX_WAITING_PER_ADDRESS: usize = 4;
+
+/// Passwords are hashed one at a time. Only so many sign-ins may wait for
+/// that, and fewer from one address, so that no single PC takes all places.
+#[derive(Default)]
+pub(crate) struct Places(Mutex<HashMap<IpAddr, usize>>);
+
+struct Place {
+    places: Arc<Places>,
+    from: IpAddr,
+}
+
+impl Places {
+    fn take(self: &Arc<Self>, from: IpAddr) -> Option<Place> {
+        let mut taken = lock(&self.0);
+        let here = taken.get(&from).copied().unwrap_or(0);
+        if here >= MAX_WAITING_PER_ADDRESS || taken.values().sum::<usize>() >= MAX_WAITING {
+            return None;
+        }
+        taken.insert(from, here + 1);
+        Some(Place {
+            places: self.clone(),
+            from,
+        })
+    }
+}
+
+impl Drop for Place {
+    fn drop(&mut self) {
+        let mut taken = lock(&self.places.0);
+        match taken.get_mut(&self.from) {
+            Some(n) if *n > 1 => *n -= 1,
+            _ => {
+                taken.remove(&self.from);
+            }
+        }
+    }
+}
 
 pub(crate) fn routes<A: HostApp>() -> Router<Arc<Shared<A>>> {
     Router::new()
@@ -47,18 +89,20 @@ fn fields<const N: usize>(body: &[u8], names: [&str; N]) -> Result<[String; N], 
     Ok(out)
 }
 
-/// Run a sign-in step off the async threads. Only a few may wait at a time,
-/// so a flood of them cannot take the threads the other calls need.
+/// Run a sign-in step off the async threads. With `from`, it needs one of the
+/// [`Places`].
 async fn run<A: HostApp>(
     s: Arc<Shared<A>>,
     route: &str,
+    from: Option<IpAddr>,
     step: impl FnOnce(&Shared<A>) -> Result<Value, Reply> + Send + 'static,
 ) -> Response {
-    let (status, body) = match s.waiting.clone().try_acquire_owned() {
-        Err(_) => refused(503, "busy", "too many people are signing in; try again"),
-        Ok(permit) => {
+    let place = from.map(|ip| s.places.take(ip));
+    let (status, body) = match place {
+        Some(None) => refused(503, "busy", "too many people are signing in; try again"),
+        place => {
             let done = tokio::task::spawn_blocking(move || {
-                let _permit = permit;
+                let _place = place;
                 step(&s)
             });
             match done.await {
@@ -72,8 +116,12 @@ async fn run<A: HostApp>(
     reply(status, body)
 }
 
-async fn join<A: HostApp>(State(s): State<Arc<Shared<A>>>, body: Bytes) -> Response {
-    run(s, "/join", move |s| {
+async fn join<A: HostApp>(
+    State(s): State<Arc<Shared<A>>>,
+    ConnectInfo(from): ConnectInfo<SocketAddr>,
+    body: Bytes,
+) -> Response {
+    run(s, "/join", Some(from.ip()), move |s| {
         let [code, password, device] = fields(&body, ["code", "password", "device"])?;
         let refuse = |e: HostError| match e {
             HostError::Auth => refused(
@@ -105,8 +153,12 @@ async fn join<A: HostApp>(State(s): State<Arc<Shared<A>>>, body: Bytes) -> Respo
     .await
 }
 
-async fn sign_in<A: HostApp>(State(s): State<Arc<Shared<A>>>, body: Bytes) -> Response {
-    run(s, "/sign-in", move |s| {
+async fn sign_in<A: HostApp>(
+    State(s): State<Arc<Shared<A>>>,
+    ConnectInfo(from): ConnectInfo<SocketAddr>,
+    body: Bytes,
+) -> Response {
+    run(s, "/sign-in", Some(from.ip()), move |s| {
         let [name, password, device_key] = fields(&body, ["name", "password", "device_key"])?;
         let refuse = |e: SignInError| {
             let text = e.to_string();
@@ -141,9 +193,28 @@ async fn sign_in<A: HostApp>(State(s): State<Arc<Shared<A>>>, body: Bytes) -> Re
 
 async fn sign_out<A: HostApp>(State(s): State<Arc<Shared<A>>>, headers: HeaderMap) -> Response {
     let key = bearer(&headers).unwrap_or_default();
-    run(s, "/sign-out", move |s| {
+    run(s, "/sign-out", None, move |s| {
         lock(&s.people).sign_out(&key).map_err(|e| internal(&e))?;
         Ok(json!({ "ok": true }))
     })
     .await
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn one_address_cannot_take_all_places() {
+        let places = Arc::new(Places::default());
+        let ip = |n: u8| IpAddr::from([100, 64, 0, n]);
+        let mut held: Vec<Place> = std::iter::from_fn(|| places.take(ip(1))).collect();
+        assert!(places.take(ip(2)).is_some(), "others still get in");
+        held.pop();
+        assert!(places.take(ip(1)).is_some(), "a place comes free again");
+        drop(held);
+        let all: Vec<Place> = (0..=255).filter_map(|n| places.take(ip(n))).collect();
+        assert!(all.len() < 256, "there is a limit for everybody together");
+    }
 }

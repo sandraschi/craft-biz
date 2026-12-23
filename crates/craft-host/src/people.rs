@@ -8,21 +8,25 @@
 //! Hashing a password takes a fraction of a second on purpose. The `begin_*`
 //! and `finish_*` steps let the server do it without holding the store.
 
+use crate::password::PasswordHash;
 pub use crate::password::MIN_PASSWORD_CHARS;
-use crate::password::{check_new_password, PasswordHash};
-use crate::users::{hash, random_hex, validate_name, Role, User, UserStore};
+use crate::users::{hash, random_hex, Role, User, UserStore};
 use crate::HostError;
 use chrono::{DateTime, Duration, Utc};
 use rusqlite::{params, Connection, OptionalExtension};
 use serde::Serialize;
 use std::path::Path;
 
+mod join;
+#[cfg(test)]
+mod tests;
+
+pub use join::{bootstrap_person, recover_owner};
+
 /// Prefix of a session key, the bearer token of a signed-in person.
 pub const SESSION_PREFIX: &str = "cs_";
 const DEVICE_PREFIX: &str = "cd_";
 
-const MAX_DEVICE_NAME_CHARS: usize = 64;
-const INVITATION_HOURS: i64 = 24;
 const SESSION_HOURS: i64 = 12;
 const BLOCK_MINUTES: i64 = 15;
 const MAX_WRONG_PASSWORDS: i64 = 5;
@@ -118,26 +122,6 @@ pub struct Device {
     pub last_seen: Option<DateTime<Utc>>,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Kind {
-    /// A new person.
-    Person,
-    /// A new password for a person.
-    Reset,
-    /// One more device; the person's password is needed as well.
-    Device,
-}
-
-impl Kind {
-    fn as_str(self) -> &'static str {
-        match self {
-            Kind::Person => "person",
-            Kind::Reset => "reset",
-            Kind::Device => "device",
-        }
-    }
-}
-
 fn db(e: rusqlite::Error) -> HostError {
     HostError::Db(e.to_string())
 }
@@ -146,11 +130,25 @@ fn time(secs: i64) -> DateTime<Utc> {
     DateTime::from_timestamp(secs, 0).unwrap_or(DateTime::UNIX_EPOCH)
 }
 
+/// Owners with a password and a device that is approved and not locked.
+fn owners_who_can_sign_in(conn: &Connection) -> Result<i64, HostError> {
+    conn.query_row(
+        "SELECT COUNT(DISTINCT u.id) FROM users u
+         JOIN passwords p ON p.user_id = u.id
+         JOIN devices d ON d.user_id = u.id
+         WHERE u.role = 'owner' AND u.disabled = 0 AND u.is_agent = 0
+           AND d.approved = 1 AND d.locked = 0",
+        [],
+        |r| r.get(0),
+    )
+    .map_err(db)
+}
+
 pub(crate) fn create_tables(conn: &Connection) -> rusqlite::Result<()> {
     conn.execute_batch(
         "CREATE TABLE IF NOT EXISTS invitations (
              code_sha256 TEXT PRIMARY KEY,
-             kind TEXT NOT NULL CHECK (kind IN ('person','reset','device')),
+             kind TEXT NOT NULL CHECK (kind IN ('person','reset','device','recover')),
              name TEXT NOT NULL,
              host_role TEXT NOT NULL,
              app_role TEXT NOT NULL,
@@ -181,58 +179,6 @@ pub(crate) fn create_tables(conn: &Connection) -> rusqlite::Result<()> {
              expires_at INTEGER NOT NULL
          );",
     )
-}
-
-/// A code as typed: spaces, dashes and capitals do not matter.
-fn normalise_code(raw: &str) -> String {
-    raw.chars()
-        .filter(char::is_ascii_alphanumeric)
-        .map(|c| c.to_ascii_lowercase())
-        .collect()
-}
-
-fn check_device_name(name: &str) -> Result<String, HostError> {
-    let name = name.trim();
-    let ok = (1..=MAX_DEVICE_NAME_CHARS).contains(&name.chars().count())
-        && !name.chars().any(char::is_control);
-    if ok {
-        Ok(name.to_string())
-    } else {
-        Err(HostError::Invalid(format!(
-            "the device needs a name of 1 to {MAX_DEVICE_NAME_CHARS} characters"
-        )))
-    }
-}
-
-struct Invitation {
-    code_sha256: String,
-    kind: Kind,
-    name: String,
-    host_role: Role,
-    app_role: String,
-}
-
-/// A checked invitation, before the slow password work.
-pub(crate) struct JoinAttempt {
-    invitation: Invitation,
-    device_name: String,
-    /// The password this person already has ([`Kind::Device`]).
-    current: Option<PasswordHash>,
-}
-
-pub(crate) enum JoinProof {
-    New(PasswordHash),
-    Known(bool),
-}
-
-impl JoinAttempt {
-    /// The slow part: hash the new password or check the existing one.
-    pub(crate) fn work(&self, password: &str) -> Result<JoinProof, HostError> {
-        match &self.current {
-            Some(current) => Ok(JoinProof::Known(current.matches(password)?)),
-            None => PasswordHash::new(password).map(JoinProof::New),
-        }
-    }
 }
 
 struct KnownDevice {
@@ -282,238 +228,6 @@ impl People {
             )));
         }
         Ok(user)
-    }
-
-    /// Invite a new person. Returns the code: shown once, valid for a day.
-    pub fn invite(
-        &mut self,
-        name: &str,
-        host_role: Role,
-        app_role: &str,
-        now: DateTime<Utc>,
-    ) -> Result<String, HostError> {
-        validate_name(name)?;
-        if self.store.find(name)?.is_some() {
-            return Err(HostError::Invalid(format!("user {name:?} already exists")));
-        }
-        self.new_code(Kind::Person, name, host_role, app_role, now)
-    }
-
-    /// A code with which a person sets a new password on a new device.
-    pub fn invite_reset(&mut self, name: &str, now: DateTime<Utc>) -> Result<String, HostError> {
-        let user = self.person(name)?;
-        self.new_code(Kind::Reset, name, user.role, &user.app_role, now)
-    }
-
-    /// A code with which a person adds one more device.
-    pub fn invite_device(&mut self, name: &str, now: DateTime<Utc>) -> Result<String, HostError> {
-        let user = self.person(name)?;
-        self.new_code(Kind::Device, name, user.role, &user.app_role, now)
-    }
-
-    fn new_code(
-        &mut self,
-        kind: Kind,
-        name: &str,
-        host_role: Role,
-        app_role: &str,
-        now: DateTime<Utc>,
-    ) -> Result<String, HostError> {
-        let raw = random_hex::<12>()?;
-        let expires = (now + Duration::hours(INVITATION_HOURS)).timestamp();
-        let tx = self.store.conn.transaction().map_err(db)?;
-        tx.execute(
-            "DELETE FROM invitations WHERE expires_at <= ?1 OR (name = ?2 AND kind = ?3)",
-            params![now.timestamp(), name, kind.as_str()],
-        )
-        .map_err(db)?;
-        tx.execute(
-            "INSERT INTO invitations (code_sha256, kind, name, host_role, app_role, expires_at)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
-            params![
-                hash(&raw),
-                kind.as_str(),
-                name,
-                host_role.as_str(),
-                app_role,
-                expires
-            ],
-        )
-        .map_err(db)?;
-        tx.commit().map_err(db)?;
-        let groups: Vec<String> = raw
-            .as_bytes()
-            .chunks(4)
-            .map(|c| String::from_utf8_lossy(c).into_owned())
-            .collect();
-        Ok(groups.join("-"))
-    }
-
-    /// Use an invitation: `HostError::Auth` when the code is wrong, used or
-    /// expired. The code stays valid when the password or device name is not
-    /// acceptable.
-    pub fn join(
-        &mut self,
-        code: &str,
-        password: &str,
-        device_name: &str,
-        now: DateTime<Utc>,
-    ) -> Result<Joined, HostError> {
-        let attempt = self.begin_join(code, password, device_name, now)?;
-        let proof = attempt.work(password)?;
-        self.finish_join(attempt, proof, now)
-    }
-
-    pub(crate) fn begin_join(
-        &self,
-        code: &str,
-        password: &str,
-        device_name: &str,
-        now: DateTime<Utc>,
-    ) -> Result<JoinAttempt, HostError> {
-        let code_sha256 = hash(&normalise_code(code));
-        let row = self
-            .store
-            .conn
-            .query_row(
-                "SELECT kind, name, host_role, app_role FROM invitations
-                 WHERE code_sha256 = ?1 AND expires_at > ?2",
-                params![code_sha256, now.timestamp()],
-                |r| {
-                    Ok((
-                        r.get::<_, String>(0)?,
-                        r.get::<_, String>(1)?,
-                        r.get::<_, String>(2)?,
-                        r.get::<_, String>(3)?,
-                    ))
-                },
-            )
-            .optional()
-            .map_err(db)?;
-        let (kind, name, host_role, app_role) = row.ok_or(HostError::Auth)?;
-        let kind = match kind.as_str() {
-            "person" => Kind::Person,
-            "reset" => Kind::Reset,
-            _ => Kind::Device,
-        };
-        let device_name = check_device_name(device_name)?;
-        let current = if kind == Kind::Device {
-            let user = self.person(&name)?;
-            Some(self.password_of(user.id)?)
-        } else {
-            check_new_password(password)?;
-            None
-        };
-        Ok(JoinAttempt {
-            invitation: Invitation {
-                code_sha256,
-                kind,
-                name,
-                host_role: host_role.parse()?,
-                app_role,
-            },
-            device_name,
-            current,
-        })
-    }
-
-    pub(crate) fn finish_join(
-        &mut self,
-        attempt: JoinAttempt,
-        proof: JoinProof,
-        now: DateTime<Utc>,
-    ) -> Result<Joined, HostError> {
-        let inv = attempt.invitation;
-        let device_key = format!("{DEVICE_PREFIX}{}", random_hex::<32>()?);
-        let tx = self.store.conn.transaction().map_err(db)?;
-        if matches!(proof, JoinProof::Known(false)) {
-            tx.execute(
-                "UPDATE invitations SET wrong = wrong + 1 WHERE code_sha256 = ?1",
-                [&inv.code_sha256],
-            )
-            .map_err(db)?;
-            tx.execute(
-                "DELETE FROM invitations WHERE wrong >= ?1",
-                [MAX_WRONG_PASSWORDS],
-            )
-            .map_err(db)?;
-            tx.commit().map_err(db)?;
-            return Err(HostError::Invalid("the password is not right".into()));
-        }
-        let used = tx
-            .execute(
-                "DELETE FROM invitations WHERE code_sha256 = ?1",
-                [&inv.code_sha256],
-            )
-            .map_err(db)?;
-        if used != 1 {
-            return Err(HostError::Auth);
-        }
-        if inv.kind == Kind::Person {
-            // People have no token; the column needs one, so it gets the
-            // hash of a value nobody ever sees.
-            tx.execute(
-                "INSERT INTO users (name, role, app_role, token_sha256, created_at)
-                 VALUES (?1, ?2, ?3, ?4, ?5)",
-                params![
-                    inv.name,
-                    inv.host_role.as_str(),
-                    inv.app_role,
-                    hash(&random_hex::<32>()?),
-                    now.to_rfc3339()
-                ],
-            )
-            .map_err(|e| {
-                HostError::Invalid(format!("user {:?} could not be created: {e}", inv.name))
-            })?;
-        }
-        let (user_id, role, disabled): (i64, String, bool) = tx
-            .query_row(
-                "SELECT id, role, disabled FROM users WHERE name = ?1",
-                [&inv.name],
-                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
-            )
-            .map_err(db)?;
-        if disabled {
-            return Err(HostError::Auth);
-        }
-        if let JoinProof::New(new) = proof {
-            tx.execute(
-                "INSERT OR REPLACE INTO passwords (user_id, salt, hash) VALUES (?1, ?2, ?3)",
-                params![user_id, new.salt, new.hash],
-            )
-            .map_err(db)?;
-            tx.execute("DELETE FROM sessions WHERE user_id = ?1", [user_id])
-                .map_err(db)?;
-        }
-        // The first owner has nobody who could approve the device.
-        let owners_with_device: i64 = tx
-            .query_row(
-                "SELECT COUNT(*) FROM devices d JOIN users u ON u.id = d.user_id
-                 WHERE u.role = 'owner' AND u.disabled = 0 AND d.approved = 1 AND d.locked = 0",
-                [],
-                |r| r.get(0),
-            )
-            .map_err(db)?;
-        let approved = role == Role::Owner.as_str() && owners_with_device == 0;
-        tx.execute(
-            "INSERT INTO devices (user_id, name, key_sha256, approved, created_at)
-             VALUES (?1, ?2, ?3, ?4, ?5)",
-            params![
-                user_id,
-                attempt.device_name,
-                hash(&device_key),
-                approved,
-                now.timestamp()
-            ],
-        )
-        .map_err(db)?;
-        tx.commit().map_err(db)?;
-        Ok(Joined {
-            name: inv.name,
-            device_key,
-            approved,
-        })
     }
 
     fn password_of(&self, user_id: i64) -> Result<PasswordHash, HostError> {
@@ -623,12 +337,19 @@ impl People {
             [now.timestamp()],
         )
         .map_err(db)?;
-        tx.execute(
-            "INSERT INTO sessions (key_sha256, user_id, device_id, expires_at)
-             VALUES (?1, ?2, ?3, ?4)",
-            params![hash(&key), device.user_id, device.id, expires.timestamp()],
-        )
-        .map_err(db)?;
+        // An owner may have locked the device or disabled the person while the
+        // password was being checked.
+        let added = tx
+            .execute(
+                "INSERT INTO sessions (key_sha256, user_id, device_id, expires_at)
+                 SELECT ?1, u.id, d.id, ?2 FROM devices d JOIN users u ON u.id = d.user_id
+                 WHERE d.id = ?3 AND d.approved = 1 AND d.locked = 0 AND u.disabled = 0",
+                params![hash(&key), expires.timestamp(), device.id],
+            )
+            .map_err(db)?;
+        if added != 1 {
+            return Err(SignInError::Refused);
+        }
         tx.commit().map_err(db)?;
         Ok(Session {
             key,
@@ -735,12 +456,56 @@ impl People {
 
     /// Shut a device out and end its sessions.
     pub fn lock_device(&mut self, id: i64) -> Result<(), HostError> {
-        self.change_device(id, "UPDATE devices SET locked = 1 WHERE id = ?1")?;
-        self.store
-            .conn
-            .execute("DELETE FROM sessions WHERE device_id = ?1", [id])
-            .map(|_| ())
-            .map_err(db)
+        self.change_keeping_an_owner(|tx| {
+            tx.execute("DELETE FROM sessions WHERE device_id = ?1", [id])?;
+            tx.execute("UPDATE devices SET locked = 1 WHERE id = ?1", [id])
+        })
+    }
+
+    /// Disabling ends the person's sessions.
+    pub fn set_disabled(&mut self, name: &str, disabled: bool) -> Result<(), HostError> {
+        let user = self.store.get(name)?;
+        self.change_keeping_an_owner(|tx| {
+            if disabled {
+                tx.execute("DELETE FROM sessions WHERE user_id = ?1", [user.id])?;
+            }
+            tx.execute(
+                "UPDATE users SET disabled = ?1 WHERE id = ?2",
+                params![disabled, user.id],
+            )
+        })
+    }
+
+    pub fn set_role(&mut self, name: &str, role: Role) -> Result<(), HostError> {
+        let user = self.person(name)?;
+        self.change_keeping_an_owner(|tx| {
+            tx.execute(
+                "UPDATE users SET role = ?1 WHERE id = ?2",
+                params![role.as_str(), user.id],
+            )
+        })
+    }
+
+    /// Undo the change when afterwards no owner can sign in: then nobody
+    /// could approve a device or invite anyone.
+    fn change_keeping_an_owner(
+        &mut self,
+        change: impl FnOnce(&Connection) -> rusqlite::Result<usize>,
+    ) -> Result<(), HostError> {
+        let tx = self.store.conn.transaction().map_err(db)?;
+        let before = owners_who_can_sign_in(&tx)?;
+        if change(&tx).map_err(db)? == 0 {
+            return Err(HostError::Invalid(
+                "there is no such device or person".into(),
+            ));
+        }
+        if before > 0 && owners_who_can_sign_in(&tx)? == 0 {
+            return Err(HostError::Invalid(
+                "no other owner could sign in; first make someone else owner and approve their device"
+                    .into(),
+            ));
+        }
+        tx.commit().map_err(db)
     }
 
     pub fn set_app_role(&mut self, name: &str, role: &str) -> Result<(), HostError> {
@@ -761,20 +526,4 @@ impl People {
         self.set_app_role(name, app_role)?;
         Ok(token)
     }
-}
-
-/// The code for the first owner, as long as nobody has joined yet. `None`
-/// when there are users already.
-pub fn bootstrap_person(
-    users_db: &Path,
-    name: &str,
-    app_role: &str,
-) -> Result<Option<String>, HostError> {
-    let mut people = People::open(users_db)?;
-    if !people.store.is_empty()? {
-        return Ok(None);
-    }
-    people
-        .invite(name, Role::Owner, app_role, Utc::now())
-        .map(Some)
 }

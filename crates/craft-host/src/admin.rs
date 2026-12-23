@@ -84,10 +84,12 @@ pub(crate) fn call<A: HostApp>(s: &Shared<A>, tool: &str, args: &Value) -> Resul
                 .get("disabled")
                 .and_then(Value::as_bool)
                 .ok_or("disabled is required")?;
-            lock(&s.people)
-                .users_mut()
-                .set_disabled(name, disabled)
-                .map_err(e)?;
+            let mut people = lock(&s.people);
+            match s.rule {
+                SignInRule::People => people.set_disabled(name, disabled),
+                SignInRule::Tokens => people.users_mut().set_disabled(name, disabled),
+            }
+            .map_err(e)?;
             Ok(json!({ "name": name, "disabled": disabled }))
         }
         "host_token_rotate" => {

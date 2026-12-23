@@ -1,12 +1,12 @@
 //! The client side of people sign-in. The session key a sign-in returns is
 //! the token for [`crate::client::RemoteSink`].
 
-use crate::client::{send_error, SinkError, CONNECT_TIMEOUT};
+use crate::client::{send_json, SinkError, CONNECT_TIMEOUT};
 use crate::net::check_private_bind;
 use crate::people::{Joined, Session};
 use chrono::{DateTime, Utc};
 use serde_json::{json, Value};
-use std::net::ToSocketAddrs;
+use std::net::{SocketAddr, ToSocketAddrs};
 use std::time::Duration;
 
 /// Hashing the password takes a moment, and others may be ahead.
@@ -41,7 +41,7 @@ pub enum SignInFailure {
     Other(String),
 }
 
-enum Failure {
+pub(crate) enum Failure {
     Offline(String),
     Other(String),
 }
@@ -64,15 +64,18 @@ impl From<Failure> for SignInFailure {
     }
 }
 
-/// `http://` is fine on this PC and inside Tailscale, which encrypts. Over
-/// any other network a password would be readable on the way.
-fn check_route(url: &str) -> Result<(), Failure> {
+/// The address to use for `url` when passwords or session keys go there.
+/// `http://` is fine on this PC and inside Tailscale, which encrypts. Over any
+/// other network they would be readable on the way. The name is replaced by
+/// the address that was checked, so that it cannot lead elsewhere later.
+pub(crate) fn private_base(url: &str) -> Result<String, Failure> {
+    let url = url.trim().trim_end_matches('/');
     let uri: ureq::http::Uri = url
         .parse()
         .map_err(|_| Failure::Other(format!("{url:?} is not a server address")))?;
     let host = uri.host().unwrap_or_default();
     match uri.scheme_str() {
-        Some("https") if !host.is_empty() => return Ok(()),
+        Some("https") if !host.is_empty() => return Ok(url.to_string()),
         Some("http") if !host.is_empty() => {}
         _ => {
             return Err(Failure::Other(
@@ -81,17 +84,30 @@ fn check_route(url: &str) -> Result<(), Failure> {
         }
     }
     let bare = host.trim_start_matches('[').trim_end_matches(']');
-    let addresses = (bare, uri.port_u16().unwrap_or(80))
+    let mut addresses: Vec<SocketAddr> = (bare, uri.port_u16().unwrap_or(80))
         .to_socket_addrs()
-        .map_err(|e| Failure::Offline(e.to_string()))?;
-    for a in addresses {
-        check_private_bind(a).map_err(|_| {
-            Failure::Other(format!(
-                "{host} is not a Tailscale address and the connection is not encrypted, so the password was not sent"
-            ))
-        })?;
+        .map_err(|e| Failure::Offline(e.to_string()))?
+        .filter(|a| check_private_bind(*a).is_ok())
+        .collect();
+    // A host listens on one address; for a name that is the IPv4 one.
+    addresses.sort_by_key(SocketAddr::is_ipv6);
+    let Some(address) = addresses.first() else {
+        return Err(Failure::Other(format!(
+            "{host} is not a Tailscale address and the connection is not encrypted, so nothing was sent"
+        )));
+    };
+    let path = uri.path().trim_end_matches('/');
+    Ok(format!("http://{address}{path}"))
+}
+
+/// A proxy would read what goes over `http://`, so none is used for it.
+pub(crate) fn direct(base: &str) -> ureq::config::ConfigBuilder<ureq::typestate::AgentScope> {
+    let config = ureq::Agent::config_builder();
+    if base.starts_with("http:") {
+        config.proxy(None)
+    } else {
+        config
     }
-    Ok(())
 }
 
 fn post(
@@ -100,9 +116,8 @@ fn post(
     token: Option<&str>,
     body: &Value,
 ) -> Result<(u16, Value), Failure> {
-    let base = url.trim().trim_end_matches('/');
-    check_route(base)?;
-    let agent: ureq::Agent = ureq::Agent::config_builder()
+    let base = private_base(url)?;
+    let agent: ureq::Agent = direct(&base)
         .http_status_as_error(false)
         .max_redirects(0)
         .timeout_connect(Some(CONNECT_TIMEOUT))
@@ -113,7 +128,7 @@ fn post(
     if let Some(t) = token {
         req = req.header("Authorization", format!("Bearer {t}"));
     }
-    let mut resp = req.send_json(body).map_err(|e| match send_error(e) {
+    let mut resp = send_json(req, body).map_err(|e| match e {
         SinkError::Offline(e) => Failure::Offline(e),
         other => Failure::Other(other.to_string()),
     })?;

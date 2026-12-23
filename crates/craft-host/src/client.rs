@@ -5,8 +5,11 @@
 
 use crate::app::{parse_conflict, Conflict, HostApp};
 use serde_json::{json, Value};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
 use std::time::Duration;
 
+use crate::client_sign_in::{direct, private_base, Failure};
 pub use crate::client_sign_in::{join, sign_in, sign_out, JoinFailure, SignInFailure};
 
 #[derive(Debug, Clone, PartialEq)]
@@ -110,32 +113,57 @@ impl<A: HostApp> CommandSink for LocalSink<A> {
 
 /// Calls through a craft-host over HTTP.
 pub struct RemoteSink {
+    /// As the user gave it, for the status bar.
+    label: String,
     base: String,
     token: String,
     agent: ureq::Agent,
 }
 
-/// Whether a failed call can have reached the host.
-pub(crate) fn send_error(e: ureq::Error) -> SinkError {
-    use std::io::ErrorKind;
-    use ureq::{Error, Timeout};
-    let never_sent = match &e {
-        Error::HostNotFound | Error::ConnectionFailed | Error::BadUri(_) | Error::Tls(_) => true,
-        Error::Timeout(t) => matches!(t, Timeout::Resolve | Timeout::Connect),
-        Error::Io(io) => io.kind() == ErrorKind::ConnectionRefused,
-        _ => false,
-    };
-    if never_sent {
-        SinkError::Offline(e.to_string())
-    } else {
-        SinkError::Unknown(e.to_string())
+/// The body of a call, which notes when it is taken for sending.
+struct Watched {
+    data: std::io::Cursor<Vec<u8>>,
+    taken: Arc<AtomicBool>,
+}
+
+impl std::io::Read for Watched {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        self.taken.store(true, Ordering::Relaxed);
+        self.data.read(buf)
     }
+}
+
+/// Send a call. [`SinkError::Offline`] when the host cannot have got it,
+/// [`SinkError::Unknown`] when it may have.
+pub(crate) fn send_json(
+    req: ureq::RequestBuilder<ureq::typestate::WithBody>,
+    body: &Value,
+) -> Result<ureq::http::Response<ureq::Body>, SinkError> {
+    let data = body.to_string().into_bytes();
+    let taken = Arc::new(AtomicBool::new(false));
+    let req = req
+        .header("Content-Type", "application/json")
+        .header("Content-Length", data.len());
+    let body = Watched {
+        data: std::io::Cursor::new(data),
+        taken: taken.clone(),
+    };
+    req.send(ureq::SendBody::from_owned_reader(body))
+        .map_err(|e| {
+            if taken.load(Ordering::Relaxed) {
+                SinkError::Unknown(e.to_string())
+            } else {
+                SinkError::Offline(e.to_string())
+            }
+        })
 }
 
 pub(crate) const CONNECT_TIMEOUT: Duration = Duration::from_secs(3);
 const CALL_TIMEOUT: Duration = Duration::from_secs(30);
 
 impl RemoteSink {
+    /// `token` is a user's token or the session key of a signed-in person. A
+    /// session key is only sent over https, on this PC or inside Tailscale.
     pub fn new(base_url: &str, token: &str) -> Result<Self, SinkError> {
         let base = base_url.trim().trim_end_matches('/').to_string();
         if !(base.starts_with("http://") || base.starts_with("https://")) {
@@ -143,12 +171,24 @@ impl RemoteSink {
                 "host URL must start with http:// or https://, got {base_url:?}"
             )));
         }
-        let agent: ureq::Agent = ureq::Agent::config_builder()
+        let label = base.clone();
+        let (base, config) = if token.starts_with(crate::people::SESSION_PREFIX) {
+            let base = private_base(&base).map_err(|e| match e {
+                Failure::Offline(e) => SinkError::Offline(e),
+                Failure::Other(e) => SinkError::Protocol(e),
+            })?;
+            let config = direct(&base);
+            (base, config)
+        } else {
+            (base, ureq::Agent::config_builder())
+        };
+        let agent: ureq::Agent = config
             .http_status_as_error(false)
             .timeout_connect(Some(CONNECT_TIMEOUT))
             .build()
             .into();
         Ok(RemoteSink {
+            label,
             base,
             token: token.to_string(),
             agent,
@@ -162,10 +202,11 @@ impl RemoteSink {
 
 fn decode(mut resp: ureq::http::Response<ureq::Body>) -> Result<Value, SinkError> {
     let status = resp.status().as_u16();
-    let body: Value = resp
-        .body_mut()
-        .read_json()
-        .unwrap_or_else(|_| json!({ "error": format!("HTTP {status}") }));
+    let body: Value = resp.body_mut().read_json().or_else(|e| match status {
+        // Done, but the answer broke off: not the same as an empty result.
+        200 => Err(SinkError::Unknown(e.to_string())),
+        _ => Ok(json!({ "error": format!("HTTP {status}") })),
+    })?;
     let error = || {
         body["error"]
             .as_str()
@@ -190,15 +231,14 @@ fn decode(mut resp: ureq::http::Response<ureq::Body>) -> Result<Value, SinkError
 
 impl CommandSink for RemoteSink {
     fn call(&mut self, tool: &str, args: &Value) -> Result<Value, SinkError> {
-        let resp = self
+        let req = self
             .agent
             .post(format!("{}/cmd", self.base))
             .config()
             .timeout_global(Some(CALL_TIMEOUT))
             .build()
-            .header("Authorization", self.auth())
-            .send_json(json!({ "tool": tool, "args": args }))
-            .map_err(send_error)?;
+            .header("Authorization", self.auth());
+        let resp = send_json(req, &json!({ "tool": tool, "args": args }))?;
         let body = decode(resp)?;
         Ok(body.get("result").cloned().unwrap_or(Value::Null))
     }
@@ -216,7 +256,11 @@ impl CommandSink for RemoteSink {
             .header("Authorization", self.auth())
             .call()
             .map_err(|e| SinkError::Offline(e.to_string()))?;
-        let body = decode(resp)?;
+        let body = decode(resp).map_err(|e| match e {
+            // Reading changes nothing, so there is nothing to be unsure of.
+            SinkError::Unknown(e) => SinkError::Offline(e),
+            other => other,
+        })?;
         let evs = body["events"].as_array().cloned().unwrap_or_default();
         let last = body["last_id"].as_i64().unwrap_or(since);
         Ok((evs, last))
@@ -227,6 +271,6 @@ impl CommandSink for RemoteSink {
     }
 
     fn label(&self) -> String {
-        self.base.clone()
+        self.label.clone()
     }
 }

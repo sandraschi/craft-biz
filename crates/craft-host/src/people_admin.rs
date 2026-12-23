@@ -54,7 +54,7 @@ pub(crate) fn tools(app_roles: &[&str]) -> Vec<Value> {
         ),
         tool(
             "host_device_lock",
-            "Shut a device out. Its open sessions end at once.",
+            "Shut a device out. Its open sessions end at once. The last device of the last owner stays.",
             id,
             &["id"],
         ),
@@ -123,7 +123,7 @@ pub(crate) fn call<A: HostApp>(
                         return Err("an agent cannot be an owner".into());
                     }
                     let host_role = if owner { Role::Owner } else { Role::Member };
-                    people.users_mut().set_role(name, host_role).map_err(e)?;
+                    people.set_role(name, host_role).map_err(e)?;
                 }
                 people.set_app_role(name, role).map_err(e)?;
                 Ok(json!({ "name": name, "role": role }))

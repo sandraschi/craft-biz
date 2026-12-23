@@ -21,6 +21,15 @@ pub trait HostApp: Send + 'static {
     fn call_as(&mut self, caller: &Caller, tool: &str, args: &Value) -> Result<Value, String> {
         self.call(&caller.actor(), tool, args)
     }
+    /// History for `caller`, who may not be allowed to see all of it.
+    fn events_since_as(
+        &mut self,
+        _caller: &Caller,
+        since: i64,
+        limit: usize,
+    ) -> Result<Vec<Value>, String> {
+        self.events_since(since, limit)
+    }
     /// The craft's own roles, needed for [`crate::serve_people`].
     fn app_roles(&self) -> Vec<&'static str> {
         Vec::new()
