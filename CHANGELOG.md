@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 0.3.11 - 2026-12-24
+
 - craft-host: sign-in for people. `serve_people` starts a host where each person signs in with a password on a device an owner approved; sessions end after 12 hours, and at once when the device is locked or the person disabled. Owners invite with a code that works once and for a day (`host_person_invite`, `host_person_reset`, `host_device_invite`), and manage roles, devices and agents (`host_person_role`, `host_device_list`, `host_device_approve`, `host_device_lock`, `host_agent_create`). Five wrong passwords block that device for 15 minutes. Listens on this PC or a Tailscale address only, since the connection itself is not encrypted. `serve` with tokens works as before.
 - craft-host: `HostApp::call_as` gives the craft the caller with the craft's own role, `HostApp::app_roles` names the roles, `HostApp::events_since_as` lets it filter the history by caller. All have defaults, no craft has to change.
 - craft-host: `RemoteSink::call` reports a call that was sent but not answered as `SinkError::Unknown`; it used to be `Offline`, as if nothing had happened. An answer that breaks off after `200` is `Unknown` too; it used to count as success without a result. Breaking for code that matches every `SinkError`. dealcraft's CLI returns exit code 1, not 3, for such a call until it handles `Unknown`.
