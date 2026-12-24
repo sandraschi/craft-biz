@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- craft-ai-ui pinned at aicraft 4994b7c: cloud API keys move from plain text in `~/.craft/ai_config.json` to the system's credential store (service `craft-ai`) at the next save in the LLM settings, which also show where each key comes from and can remove one. Saving keeps other apps' fields in that file. Keys are no longer on curl's command line. An app built against an older craft-biz does not look in the store and needs the environment variable or a bump.
+
 ## 0.3.11 - 2026-12-24
 
 - craft-host: sign-in for people. `serve_people` starts a host where each person signs in with a password on a device an owner approved; sessions end after 12 hours, and at once when the device is locked or the person disabled. Owners invite with a code that works once and for a day (`host_person_invite`, `host_person_reset`, `host_device_invite`), and manage roles, devices and agents (`host_person_role`, `host_device_list`, `host_device_approve`, `host_device_lock`, `host_agent_create`). Five wrong passwords block that device for 15 minutes. Listens on this PC or a Tailscale address only, since the connection itself is not encrypted. `serve` with tokens works as before.
