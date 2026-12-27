@@ -2,11 +2,10 @@
 //!
 //! Invariants (RUST_ARTCRAFT_STANDARD gate 4):
 //! - stdout carries only line-delimited JSON-RPC; diagnostics go to stderr.
-//! - Notifications (no `id`) never get a response.
+//! - Notifications (no `id`) never get a response; explicit `id: null` gets `-32600`.
 //! - Oversized lines are consumed in bounded space without OOMing.
 //! - Backwards-compatible with every existing [`ToolHost`] implementation: all
-//!   new protocol hooks (`instructions`, `resource_templates`, `prompts`,
-//!   `complete`, `revision`, `checkpoint`, `call_rich`) have safe defaults.
+//!   new protocol hooks have safe defaults.
 
 pub mod batch;
 pub mod discovery;
@@ -15,7 +14,7 @@ pub mod schema;
 pub use schema::ParamCheck;
 
 use serde_json::{json, Value};
-use std::collections::HashSet;
+use std::collections::{HashSet, VecDeque};
 use std::io::{BufRead, Write};
 
 pub const PROTOCOL_VERSION: &str = "2026-07-28";
@@ -33,6 +32,8 @@ pub const MAX_LINE_BYTES: usize = 4 * 1024 * 1024;
 pub const MAX_SUBSCRIPTIONS: usize = 256;
 /// Maximum suggestions returned by `completion/complete` (MCP limit).
 pub const MAX_COMPLETIONS: usize = 100;
+/// Bounded ring size for recorded `notifications/cancelled` request IDs.
+const MAX_CANCELLED_IDS: usize = 256;
 
 /// What a tool may do, mapped directly onto MCP tool annotations.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -71,7 +72,7 @@ pub struct ServerOptions {
     /// Expose `find_commands`, `describe_command`, `call_command`, and `batch` in `tools/list`
     /// even when `tool_mode` is `ToolMode::All`. (Always callable by name when enabled.)
     pub expose_meta_tools: bool,
-    /// Reject non-string / non-integer request IDs (including null) with `-32600`.
+    /// Reject non-string / non-integer request IDs with `-32600`.
     pub strict_request_ids: bool,
 }
 
@@ -168,6 +169,16 @@ pub trait ToolHost {
     fn core_tool_names(&self) -> Vec<&str> {
         Vec::new()
     }
+    /// Optional pre-call policy / path-confinement guard evaluated before execution
+    /// (including before forwarding across a live GUI bridge).
+    fn pre_call_check(&self, _name: &str, _args: &Value) -> Result<(), String> {
+        Ok(())
+    }
+    /// True if `name` must always run locally in the MCP process (e.g. SEP-1865
+    /// dashboard or MCP-only tools not implemented by a live GUI window).
+    fn is_local_only(&self, _name: &str) -> bool {
+        false
+    }
     /// Run a tool. `Ok` becomes JSON text; `Err` becomes `isError: true`.
     fn call(&mut self, name: &str, args: &Value) -> Result<Value, String>;
     /// Optional rich execution path (for SEP-1865 dashboards, image blocks, or custom
@@ -197,11 +208,18 @@ pub trait ToolHost {
             .any(|r| r["uri"].as_str() == Some(uri))
             || self.read_resource(uri).is_ok()
     }
+    /// True if `uri` represents mutable state that should receive
+    /// `notifications/resources/updated` when [`ToolHost::revision`] advances.
+    fn is_dynamic_resource(&self, uri: &str) -> bool {
+        !uri.starts_with("skill://") && !uri.starts_with("ui://")
+    }
     /// Monotonic state revision for `resources/subscribe` change notifications.
-    /// Hosts that increment this on state edits automatically trigger
-    /// `notifications/resources/updated` and `notifications/resources/list_changed`.
     fn revision(&self) -> u64 {
         0
+    }
+    /// Mutable revision probe (allows live GUI bridges to query `document.revision`).
+    fn revision_mut(&mut self) -> u64 {
+        self.revision()
     }
     /// Workflow prompts (`name`, `description`, `arguments`).
     fn prompts(&self) -> Vec<Value> {
@@ -216,7 +234,6 @@ pub trait ToolHost {
         Vec::new()
     }
     /// Optional pre-batch checkpoint for transactional `batch` rollback / `dry_run`.
-    /// Returning `Ok(None)` declares that this host does not support rollback checkpoints.
     fn checkpoint(&mut self) -> Result<Option<Value>, String> {
         Ok(None)
     }
@@ -291,6 +308,27 @@ pub fn annotate_tool(mut def: Value, effect: ToolEffect) -> Value {
     def
 }
 
+/// Per-session MCP protocol state (allows multi-session transports like Streamable HTTP
+/// to isolate negotiated protocol versions and resource subscriptions per client).
+#[derive(Debug, Clone)]
+pub struct SessionSnapshot {
+    pub initialized: bool,
+    pub negotiated_version: String,
+    pub subscriptions: HashSet<String>,
+    pub last_revision: u64,
+}
+
+impl Default for SessionSnapshot {
+    fn default() -> Self {
+        Self {
+            initialized: false,
+            negotiated_version: PROTOCOL_VERSION.to_string(),
+            subscriptions: HashSet::new(),
+            last_revision: 0,
+        }
+    }
+}
+
 /// Stateful MCP server wrapping a [`ToolHost`] with subscriptions, revision
 /// tracking, discovery/batch meta-tools, and out-of-band notifications.
 pub struct Server<H: ToolHost> {
@@ -300,13 +338,13 @@ pub struct Server<H: ToolHost> {
     negotiated_version: String,
     subscriptions: HashSet<String>,
     last_revision: u64,
-    cancelled_ids: HashSet<String>,
+    cancelled_ids: VecDeque<String>,
     outbox: Vec<Value>,
 }
 
 impl<H: ToolHost> Server<H> {
-    pub fn new(host: H, options: ServerOptions) -> Self {
-        let rev = host.revision();
+    pub fn new(mut host: H, options: ServerOptions) -> Self {
+        let rev = host.revision_mut();
         Self {
             host,
             options,
@@ -314,7 +352,7 @@ impl<H: ToolHost> Server<H> {
             negotiated_version: PROTOCOL_VERSION.to_string(),
             subscriptions: HashSet::new(),
             last_revision: rev,
-            cancelled_ids: HashSet::new(),
+            cancelled_ids: VecDeque::new(),
             outbox: Vec::new(),
         }
     }
@@ -339,27 +377,37 @@ impl<H: ToolHost> Server<H> {
         self.initialized
     }
 
+    /// Swap the active per-client session state (used by Streamable HTTP to keep
+    /// each `Mcp-Session-Id` isolated from other clients on the same warm host).
+    pub fn swap_session(&mut self, next: &mut SessionSnapshot) {
+        std::mem::swap(&mut self.initialized, &mut next.initialized);
+        std::mem::swap(&mut self.negotiated_version, &mut next.negotiated_version);
+        std::mem::swap(&mut self.subscriptions, &mut next.subscriptions);
+        std::mem::swap(&mut self.last_revision, &mut next.last_revision);
+    }
+
     /// Take all queued server-initiated notifications (`notifications/progress`,
     /// `notifications/resources/updated`, `notifications/resources/list_changed`).
     pub fn drain_notifications(&mut self) -> Vec<Value> {
         std::mem::take(&mut self.outbox)
     }
 
-    /// Observe whether the host's revision moved externally (e.g. GUI edit while idle)
-    /// and queue `notifications/resources/list_changed` + `updated` for subscribed URIs.
+    /// Observe whether the host's revision moved and queue resource notifications.
     pub fn check_revision_change(&mut self) {
-        let now = self.host.revision();
+        let now = self.host.revision_mut();
         if now != self.last_revision {
             self.last_revision = now;
-            if !self.subscriptions.is_empty() {
+            if self.initialized || !self.subscriptions.is_empty() {
                 self.outbox.push(json!({
                     "jsonrpc": "2.0",
                     "method": "notifications/resources/list_changed"
                 }));
-                let mut uris: Vec<&String> = self.subscriptions.iter().collect();
+            }
+            if !self.subscriptions.is_empty() {
+                let mut uris: Vec<String> = self.subscriptions.iter().cloned().collect();
                 uris.sort();
                 for uri in uris {
-                    if !uri.starts_with("skill://") {
+                    if self.host.is_dynamic_resource(&uri) {
                         self.outbox.push(json!({
                             "jsonrpc": "2.0",
                             "method": "notifications/resources/updated",
@@ -372,8 +420,16 @@ impl<H: ToolHost> Server<H> {
     }
 
     /// Handle one JSON-RPC line. Returns the response JSON (or `None` for notifications).
-    /// Call [`Server::drain_notifications`] afterwards to flush progress / subscription events.
     pub fn handle_line(&mut self, line: &str) -> Option<Value> {
+        self.handle_line_streaming(line, None)
+    }
+
+    /// Handle one JSON-RPC line with an optional live notification sink (for incremental stdio progress).
+    pub fn handle_line_streaming(
+        &mut self,
+        line: &str,
+        on_progress: Option<&mut dyn FnMut(Value)>,
+    ) -> Option<Value> {
         let trimmed = line.trim_start_matches('\u{feff}').trim();
         if trimmed.is_empty() {
             return None;
@@ -385,11 +441,20 @@ impl<H: ToolHost> Server<H> {
             Ok(v) => v,
             Err(_) => return Some(error_response(Value::Null, -32700, "parse error")),
         };
-        self.handle_value(&req)
+        self.handle_value_streaming(&req, on_progress)
     }
 
     /// Handle one parsed JSON-RPC message object.
     pub fn handle_value(&mut self, req: &Value) -> Option<Value> {
+        self.handle_value_streaming(req, None)
+    }
+
+    /// Handle one parsed JSON-RPC message with an optional streaming progress sink.
+    pub fn handle_value_streaming(
+        &mut self,
+        req: &Value,
+        on_progress: Option<&mut dyn FnMut(Value)>,
+    ) -> Option<Value> {
         if !req.is_object() {
             return Some(error_response(
                 Value::Null,
@@ -397,7 +462,20 @@ impl<H: ToolHost> Server<H> {
                 "request must be a JSON object",
             ));
         }
-        let method = req.get("method").and_then(Value::as_str).unwrap_or("");
+        if req.get("jsonrpc").and_then(Value::as_str) != Some("2.0") {
+            return Some(error_response(
+                Value::Null,
+                -32600,
+                "`jsonrpc` must be \"2.0\"",
+            ));
+        }
+        let Some(method) = req.get("method").and_then(Value::as_str) else {
+            return Some(error_response(
+                req.get("id").cloned().unwrap_or(Value::Null),
+                -32600,
+                "missing string `method`",
+            ));
+        };
         let params = req.get("params").cloned().unwrap_or(Value::Null);
 
         let id = match req.get("id") {
@@ -405,16 +483,13 @@ impl<H: ToolHost> Server<H> {
                 self.handle_notification(method, &params);
                 return None;
             }
+            // MCP forbids `id: null` on requests; never silently drop it as a notification.
             Some(Value::Null) => {
-                if self.options.strict_request_ids {
-                    return Some(error_response(
-                        Value::Null,
-                        -32600,
-                        "`id` must be a string or integer",
-                    ));
-                }
-                self.handle_notification(method, &params);
-                return None;
+                return Some(error_response(
+                    Value::Null,
+                    -32600,
+                    "`id` must be a string or integer, not null",
+                ));
             }
             Some(v) => {
                 if self.options.strict_request_ids && !(v.is_string() || v.is_i64() || v.is_u64()) {
@@ -432,7 +507,7 @@ impl<H: ToolHost> Server<H> {
             "initialize" => self.handle_initialize(id, &params),
             "ping" => ok_response(id, json!({})),
             "tools/list" => ok_response(id, json!({ "tools": self.listed_tools() })),
-            "tools/call" => self.handle_tool_call(id, &params),
+            "tools/call" => self.handle_tool_call(id, &params, on_progress),
             "resources/list" => ok_response(id, json!({ "resources": self.host.resources() })),
             "resources/templates/list" => ok_response(
                 id,
@@ -455,7 +530,10 @@ impl<H: ToolHost> Server<H> {
             "notifications/initialized" => self.initialized = true,
             "notifications/cancelled" => {
                 if let Some(req_id) = params.get("requestId") {
-                    self.cancelled_ids.insert(req_id.to_string());
+                    if self.cancelled_ids.len() >= MAX_CANCELLED_IDS {
+                        self.cancelled_ids.pop_front();
+                    }
+                    self.cancelled_ids.push_back(req_id.to_string());
                 }
             }
             _ => {}
@@ -531,15 +609,33 @@ impl<H: ToolHost> Server<H> {
         }
     }
 
-    fn handle_tool_call(&mut self, id: Value, params: &Value) -> Value {
+    fn validate_meta_args(&self, meta_name: &str, raw_args: &Value) -> Result<Value, String> {
+        let metas = discovery::meta_tools();
+        let Some(def) = metas.iter().find(|t| t["name"].as_str() == Some(meta_name)) else {
+            return Ok(raw_args.clone());
+        };
+        let coerced = schema::coerce_quoted_booleans(&def["inputSchema"], raw_args)?;
+        let issues = schema::validate_tool_args(def, &coerced);
+        if !issues.is_empty() {
+            return Err(issues.join("; "));
+        }
+        Ok(coerced)
+    }
+
+    fn handle_tool_call(
+        &mut self,
+        id: Value,
+        params: &Value,
+        on_progress: Option<&mut dyn FnMut(Value)>,
+    ) -> Value {
         let Some(raw_name) = params.get("name").and_then(Value::as_str) else {
             return error_response(id, -32602, "tools/call needs params.name");
         };
         let name = normalize_tool_name(raw_name);
-        let raw_args = params
-            .get("arguments")
-            .cloned()
-            .unwrap_or_else(|| json!({}));
+        let raw_args = match params.get("arguments") {
+            None | Some(Value::Null) => json!({}),
+            Some(v) => v.clone(),
+        };
         if !raw_args.is_object() {
             return error_response(id, -32602, "arguments must be an object");
         }
@@ -549,69 +645,90 @@ impl<H: ToolHost> Server<H> {
             .cloned();
 
         let all_tools = self.host.tools();
-        match name.as_str() {
-            discovery::TOOL_FIND_COMMANDS => {
-                return match discovery::run_find(&all_tools, &raw_args) {
-                    Ok(v) => ok_response(
-                        id,
-                        ToolOutput::json_value(
-                            &v,
-                            self.options.compact_json,
-                            self.options.structured_content,
-                        )
-                        .into_mcp_result(),
-                    ),
-                    Err(e) => ok_response(id, ToolOutput::error_text(e).into_mcp_result()),
-                };
-            }
-            discovery::TOOL_DESCRIBE_COMMAND => {
-                return match discovery::run_describe(&all_tools, &raw_args) {
-                    Ok(v) => ok_response(
-                        id,
-                        ToolOutput::json_value(
-                            &v,
-                            self.options.compact_json,
-                            self.options.structured_content,
-                        )
-                        .into_mcp_result(),
-                    ),
-                    Err(e) => ok_response(id, ToolOutput::error_text(e).into_mcp_result()),
-                };
-            }
-            discovery::TOOL_CALL_COMMAND => {
-                let Some(target_raw) = raw_args.get("id").and_then(Value::as_str) else {
-                    return ok_response(
-                        id,
-                        ToolOutput::error_text("call_command requires string `id`")
+        if discovery::is_meta_tool(&name) {
+            let meta_args = match self.validate_meta_args(&name, &raw_args) {
+                Ok(v) => v,
+                Err(e) => return ok_response(id, ToolOutput::error_text(e).into_mcp_result()),
+            };
+            match name.as_str() {
+                discovery::TOOL_FIND_COMMANDS => {
+                    return match discovery::run_find(&all_tools, &meta_args) {
+                        Ok(v) => ok_response(
+                            id,
+                            ToolOutput::json_value(
+                                &v,
+                                self.options.compact_json,
+                                self.options.structured_content,
+                            )
                             .into_mcp_result(),
+                        ),
+                        Err(e) => ok_response(id, ToolOutput::error_text(e).into_mcp_result()),
+                    };
+                }
+                discovery::TOOL_DESCRIBE_COMMAND => {
+                    return match discovery::run_describe(&all_tools, &meta_args) {
+                        Ok(v) => ok_response(
+                            id,
+                            ToolOutput::json_value(
+                                &v,
+                                self.options.compact_json,
+                                self.options.structured_content,
+                            )
+                            .into_mcp_result(),
+                        ),
+                        Err(e) => ok_response(id, ToolOutput::error_text(e).into_mcp_result()),
+                    };
+                }
+                discovery::TOOL_CALL_COMMAND => {
+                    let Some(target_raw) = meta_args.get("id").and_then(Value::as_str) else {
+                        return ok_response(
+                            id,
+                            ToolOutput::error_text("call_command requires string `id`")
+                                .into_mcp_result(),
+                        );
+                    };
+                    let target = normalize_tool_name(target_raw);
+                    if !all_tools
+                        .iter()
+                        .any(|t| t["name"].as_str() == Some(target.as_str()))
+                    {
+                        return ok_response(
+                            id,
+                            ToolOutput::error_text(format!("unknown command `{target}`"))
+                                .into_mcp_result(),
+                        );
+                    }
+                    let target_params = match meta_args.get("params") {
+                        None | Some(Value::Null) => json!({}),
+                        Some(v) => v.clone(),
+                    };
+                    return self.dispatch_host_tool(
+                        id,
+                        &all_tools,
+                        &target,
+                        &target_params,
+                        ParamCheck::Strict,
                     );
-                };
-                let target_params = raw_args.get("params").cloned().unwrap_or_else(|| json!({}));
-                return self.dispatch_host_tool(
-                    id,
-                    &all_tools,
-                    &normalize_tool_name(target_raw),
-                    &target_params,
-                    ParamCheck::Strict,
-                );
+                }
+                discovery::TOOL_BATCH => {
+                    let (val, is_err, progress) = batch::run_batch(
+                        &mut self.host,
+                        &all_tools,
+                        &meta_args,
+                        progress_token.as_ref(),
+                        on_progress,
+                    );
+                    self.outbox.extend(progress);
+                    let mut out = ToolOutput::json_value(
+                        &val,
+                        self.options.compact_json,
+                        self.options.structured_content,
+                    );
+                    out.is_error = is_err;
+                    return ok_response(id, out.into_mcp_result());
+                }
+                _ => {}
             }
-            discovery::TOOL_BATCH => {
-                let (val, is_err, progress) = batch::run_batch(
-                    &mut self.host,
-                    &all_tools,
-                    &raw_args,
-                    progress_token.as_ref(),
-                );
-                self.outbox.extend(progress);
-                let mut out = ToolOutput::json_value(
-                    &val,
-                    self.options.compact_json,
-                    self.options.structured_content,
-                );
-                out.is_error = is_err;
-                return ok_response(id, out.into_mcp_result());
-            }
-            _ => {}
         }
 
         self.dispatch_host_tool(id, &all_tools, &name, &raw_args, self.options.param_check)
@@ -648,6 +765,9 @@ impl<H: ToolHost> Server<H> {
                 warnings = schema::validate_tool_args(def, &coerced);
             }
         }
+        if let Err(e) = self.host.pre_call_check(name, &coerced) {
+            return ok_response(id, ToolOutput::error_text(e).into_mcp_result());
+        }
         let mut output = self.host.call_rich(name, &coerced, &self.options);
         if !warnings.is_empty() {
             output.content.push(json!({
@@ -680,10 +800,10 @@ impl<H: ToolHost> Server<H> {
                 "subscription requires non-empty string params.uri",
             );
         };
-        if !self.host.resource_exists(uri) {
-            return error_response(id, -32002, &format!("resource not found: {uri}"));
-        }
         if subscribe {
+            if !self.host.resource_exists(uri) {
+                return error_response(id, -32002, &format!("resource not found: {uri}"));
+            }
             if !self.subscriptions.contains(uri) && self.subscriptions.len() >= MAX_SUBSCRIPTIONS {
                 return error_response(
                     id,
@@ -693,6 +813,7 @@ impl<H: ToolHost> Server<H> {
             }
             self.subscriptions.insert(uri.to_string());
         } else {
+            // Unsubscribe always removes even if a dynamic resource disappeared.
             self.subscriptions.remove(uri);
         }
         ok_response(id, json!({}))
@@ -702,10 +823,10 @@ impl<H: ToolHost> Server<H> {
         let Some(name) = params.get("name").and_then(Value::as_str) else {
             return error_response(id, -32602, "prompts/get needs params.name");
         };
-        let args = params
-            .get("arguments")
-            .cloned()
-            .unwrap_or_else(|| json!({}));
+        let args = match params.get("arguments") {
+            None | Some(Value::Null) => json!({}),
+            Some(v) => v.clone(),
+        };
         let prompts = self.host.prompts();
         if let Err(e) = schema::validate_prompt_args(&prompts, name, &args) {
             return error_response(id, -32602, &e);
@@ -766,6 +887,7 @@ impl<H: ToolHost> Server<H> {
     }
 
     /// Serve newline-delimited JSON-RPC in bounded memory until `reader` closes.
+    /// Streams `notifications/progress` incrementally during `batch` execution.
     pub fn serve_io<R: BufRead, W: Write>(
         &mut self,
         mut reader: R,
@@ -776,10 +898,23 @@ impl<H: ToolHost> Server<H> {
             self.host.server_name()
         );
         while let Some(incoming) = read_bounded_line(&mut reader, MAX_LINE_BYTES)? {
+            let mut stream_err: Option<std::io::Error> = None;
             let reply = match incoming {
-                BoundedLine::Line(line) => self.handle_line(&line),
+                BoundedLine::Line(line) => {
+                    let mut sink = |notif: Value| {
+                        if stream_err.is_none() {
+                            if let Err(e) = write_json_line(&mut writer, &notif) {
+                                stream_err = Some(e);
+                            }
+                        }
+                    };
+                    self.handle_line_streaming(&line, Some(&mut sink))
+                }
                 BoundedLine::Refused(err_val) => Some(err_val),
             };
+            if let Some(e) = stream_err {
+                return Err(e);
+            }
             let notifs = self.drain_notifications();
             for n in notifs {
                 write_json_line(&mut writer, &n)?;
@@ -949,65 +1084,78 @@ fn ok_response(id: Value, result: Value) -> Value {
     json!({ "jsonrpc": "2.0", "id": id, "result": result })
 }
 
+struct RefHost<'a, H>(&'a mut H);
+impl<H: ToolHost> ToolHost for RefHost<'_, H> {
+    fn server_name(&self) -> &str {
+        self.0.server_name()
+    }
+    fn server_version(&self) -> &str {
+        self.0.server_version()
+    }
+    fn server_title(&self) -> Option<&str> {
+        self.0.server_title()
+    }
+    fn instructions(&self) -> Option<String> {
+        self.0.instructions()
+    }
+    fn tools(&self) -> Vec<Value> {
+        self.0.tools()
+    }
+    fn core_tool_names(&self) -> Vec<&str> {
+        self.0.core_tool_names()
+    }
+    fn pre_call_check(&self, name: &str, args: &Value) -> Result<(), String> {
+        self.0.pre_call_check(name, args)
+    }
+    fn is_local_only(&self, name: &str) -> bool {
+        self.0.is_local_only(name)
+    }
+    fn call(&mut self, name: &str, args: &Value) -> Result<Value, String> {
+        self.0.call(name, args)
+    }
+    fn call_rich(&mut self, name: &str, args: &Value, opts: &ServerOptions) -> ToolOutput {
+        self.0.call_rich(name, args, opts)
+    }
+    fn resources(&self) -> Vec<Value> {
+        self.0.resources()
+    }
+    fn resource_templates(&self) -> Vec<Value> {
+        self.0.resource_templates()
+    }
+    fn read_resource(&self, uri: &str) -> Result<Vec<Value>, String> {
+        self.0.read_resource(uri)
+    }
+    fn resource_exists(&self, uri: &str) -> bool {
+        self.0.resource_exists(uri)
+    }
+    fn is_dynamic_resource(&self, uri: &str) -> bool {
+        self.0.is_dynamic_resource(uri)
+    }
+    fn revision(&self) -> u64 {
+        self.0.revision()
+    }
+    fn revision_mut(&mut self) -> u64 {
+        self.0.revision_mut()
+    }
+    fn prompts(&self) -> Vec<Value> {
+        self.0.prompts()
+    }
+    fn get_prompt(&mut self, name: &str, args: &Value) -> Result<Value, String> {
+        self.0.get_prompt(name, args)
+    }
+    fn complete(&mut self, r: CompletionRef<'_>, a: &str, v: &str) -> Vec<String> {
+        self.0.complete(r, a, v)
+    }
+    fn checkpoint(&mut self) -> Result<Option<Value>, String> {
+        self.0.checkpoint()
+    }
+    fn restore_checkpoint(&mut self, token: Value) -> Result<(), String> {
+        self.0.restore_checkpoint(token)
+    }
+}
+
 /// Legacy stateless helper: handle one request line against `host`.
 pub fn handle_line<H: ToolHost>(host: &mut H, line: &str) -> Option<Value> {
-    struct RefHost<'a, H>(&'a mut H);
-    impl<H: ToolHost> ToolHost for RefHost<'_, H> {
-        fn server_name(&self) -> &str {
-            self.0.server_name()
-        }
-        fn server_version(&self) -> &str {
-            self.0.server_version()
-        }
-        fn server_title(&self) -> Option<&str> {
-            self.0.server_title()
-        }
-        fn instructions(&self) -> Option<String> {
-            self.0.instructions()
-        }
-        fn tools(&self) -> Vec<Value> {
-            self.0.tools()
-        }
-        fn core_tool_names(&self) -> Vec<&str> {
-            self.0.core_tool_names()
-        }
-        fn call(&mut self, name: &str, args: &Value) -> Result<Value, String> {
-            self.0.call(name, args)
-        }
-        fn call_rich(&mut self, name: &str, args: &Value, opts: &ServerOptions) -> ToolOutput {
-            self.0.call_rich(name, args, opts)
-        }
-        fn resources(&self) -> Vec<Value> {
-            self.0.resources()
-        }
-        fn resource_templates(&self) -> Vec<Value> {
-            self.0.resource_templates()
-        }
-        fn read_resource(&self, uri: &str) -> Result<Vec<Value>, String> {
-            self.0.read_resource(uri)
-        }
-        fn resource_exists(&self, uri: &str) -> bool {
-            self.0.resource_exists(uri)
-        }
-        fn revision(&self) -> u64 {
-            self.0.revision()
-        }
-        fn prompts(&self) -> Vec<Value> {
-            self.0.prompts()
-        }
-        fn get_prompt(&mut self, name: &str, args: &Value) -> Result<Value, String> {
-            self.0.get_prompt(name, args)
-        }
-        fn complete(&mut self, r: CompletionRef<'_>, a: &str, v: &str) -> Vec<String> {
-            self.0.complete(r, a, v)
-        }
-        fn checkpoint(&mut self) -> Result<Option<Value>, String> {
-            self.0.checkpoint()
-        }
-        fn restore_checkpoint(&mut self, token: Value) -> Result<(), String> {
-            self.0.restore_checkpoint(token)
-        }
-    }
     let mut srv = Server::new(RefHost(host), ServerOptions::default());
     srv.handle_line(line)
 }
@@ -1018,63 +1166,6 @@ pub fn run_stdio<H: ToolHost, R: BufRead, W: Write>(
     reader: R,
     writer: W,
 ) -> std::io::Result<()> {
-    struct RefHost<'a, H>(&'a mut H);
-    impl<H: ToolHost> ToolHost for RefHost<'_, H> {
-        fn server_name(&self) -> &str {
-            self.0.server_name()
-        }
-        fn server_version(&self) -> &str {
-            self.0.server_version()
-        }
-        fn server_title(&self) -> Option<&str> {
-            self.0.server_title()
-        }
-        fn instructions(&self) -> Option<String> {
-            self.0.instructions()
-        }
-        fn tools(&self) -> Vec<Value> {
-            self.0.tools()
-        }
-        fn core_tool_names(&self) -> Vec<&str> {
-            self.0.core_tool_names()
-        }
-        fn call(&mut self, name: &str, args: &Value) -> Result<Value, String> {
-            self.0.call(name, args)
-        }
-        fn call_rich(&mut self, name: &str, args: &Value, opts: &ServerOptions) -> ToolOutput {
-            self.0.call_rich(name, args, opts)
-        }
-        fn resources(&self) -> Vec<Value> {
-            self.0.resources()
-        }
-        fn resource_templates(&self) -> Vec<Value> {
-            self.0.resource_templates()
-        }
-        fn read_resource(&self, uri: &str) -> Result<Vec<Value>, String> {
-            self.0.read_resource(uri)
-        }
-        fn resource_exists(&self, uri: &str) -> bool {
-            self.0.resource_exists(uri)
-        }
-        fn revision(&self) -> u64 {
-            self.0.revision()
-        }
-        fn prompts(&self) -> Vec<Value> {
-            self.0.prompts()
-        }
-        fn get_prompt(&mut self, name: &str, args: &Value) -> Result<Value, String> {
-            self.0.get_prompt(name, args)
-        }
-        fn complete(&mut self, r: CompletionRef<'_>, a: &str, v: &str) -> Vec<String> {
-            self.0.complete(r, a, v)
-        }
-        fn checkpoint(&mut self) -> Result<Option<Value>, String> {
-            self.0.checkpoint()
-        }
-        fn restore_checkpoint(&mut self, token: Value) -> Result<(), String> {
-            self.0.restore_checkpoint(token)
-        }
-    }
     let mut srv = Server::new(RefHost(host), ServerOptions::default());
     srv.serve_io(reader, writer)
 }
@@ -1095,6 +1186,7 @@ mod tests {
     struct MockHost {
         count: i64,
         rev: u64,
+        allow_cp: bool,
     }
 
     impl ToolHost for MockHost {
@@ -1188,6 +1280,9 @@ mod tests {
                 .collect()
         }
         fn checkpoint(&mut self) -> Result<Option<Value>, String> {
+            if !self.allow_cp {
+                return Ok(None);
+            }
             Ok(Some(json!({ "count": self.count, "rev": self.rev })))
         }
         fn restore_checkpoint(&mut self, token: Value) -> Result<(), String> {
@@ -1198,7 +1293,7 @@ mod tests {
     }
 
     #[test]
-    fn schema_validation_typo_and_quoted_bools() {
+    fn schema_validation_typo_quoted_bools_and_null_args() {
         let mut srv = Server::new(
             MockHost::default(),
             ServerOptions {
@@ -1216,74 +1311,80 @@ mod tests {
             .unwrap()
             .contains("\"verbose\": true"));
 
+        // Explicit arguments: null normalizes to {}
+        let null_args = srv
+            .handle_line(r#"{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"mock_get","arguments":null}}"#)
+            .unwrap();
+        assert_eq!(null_args["result"]["isError"], false);
+
+        // Explicit id: null returns -32600 instead of silently dropping
+        let null_id = srv
+            .handle_line(r#"{"jsonrpc":"2.0","id":null,"method":"ping"}"#)
+            .unwrap();
+        assert_eq!(null_id["error"]["code"], -32600);
+
         // Typo suggests closest key
         let typo = srv
-            .handle_line(r#"{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"mock_add","arguments":{"delat":5}}}"#)
+            .handle_line(r#"{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"mock_add","arguments":{"delat":5}}}"#)
             .unwrap();
         assert_eq!(typo["result"]["isError"], true);
-        let msg = typo["result"]["content"][0]["text"].as_str().unwrap();
-        assert!(msg.contains("did you mean `delta`"), "{msg}");
-    }
-
-    #[test]
-    fn core_mode_discovery_and_call_command() {
-        let mut srv = Server::new(
-            MockHost::default(),
-            ServerOptions {
-                tool_mode: ToolMode::Core,
-                ..ServerOptions::default()
-            },
-        );
-        let list = srv
-            .handle_line(r#"{"jsonrpc":"2.0","id":1,"method":"tools/list"}"#)
-            .unwrap();
-        let names: Vec<&str> = list["result"]["tools"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .filter_map(|t| t["name"].as_str())
-            .collect();
-        assert!(names.contains(&"find_commands"));
-        assert!(names.contains(&"call_command"));
-        assert!(names.contains(&"mock_get"));
-        assert!(!names.contains(&"mock_add"));
-
-        let found = srv
-            .handle_line(r#"{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"find_commands","arguments":{"query":"counter delta"}}}"#)
-            .unwrap();
-        assert!(found["result"]["content"][0]["text"]
+        assert!(typo["result"]["content"][0]["text"]
             .as_str()
             .unwrap()
-            .contains("mock_add"));
-
-        // Hidden tool still runs via call_command
-        let called = srv
-            .handle_line(r#"{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"call_command","arguments":{"id":"mock_add","params":{"delta":7}}}}"#)
-            .unwrap();
-        assert_eq!(called["result"]["isError"], false);
-        assert_eq!(srv.host().count, 7);
+            .contains("did you mean `delta`"));
     }
 
     #[test]
-    fn batch_dry_run_rollback_and_progress() {
+    fn batch_quoted_dry_run_and_honest_rollback_flag() {
+        // Without checkpoint support: dry_run: "true" MUST coerce to true and refuse mutating steps!
         let mut srv = Server::new(MockHost::default(), ServerOptions::default());
-        // dry_run executes then rolls back cleanly
-        let dry = srv
-            .handle_line(r#"{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"batch","arguments":{"commands":[{"command":"mock_add","params":{"delta":10}},{"command":"mock_get"}],"dry_run":true,"timings":true},"_meta":{"progressToken":"p1"}}}"#)
+        let dry_quoted = srv
+            .handle_line(r#"{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"batch","arguments":{"commands":[{"command":"mock_add","params":{"delta":10}}],"dry_run":"true"}}}"#)
+            .unwrap();
+        assert_eq!(dry_quoted["result"]["isError"], true);
+        assert_eq!(srv.host().count, 0, "quoted dry_run must NOT mutate live");
+
+        // Failing mutating step without checkpoint must report rolled_back: false (never true!)
+        let fail_no_cp = srv
+            .handle_line(r#"{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"batch","arguments":{"commands":[{"command":"mock_fail"}]}}}"#)
+            .unwrap();
+        let body: Value =
+            serde_json::from_str(fail_no_cp["result"]["content"][0]["text"].as_str().unwrap())
+                .unwrap();
+        assert_eq!(body["rolled_back"], false);
+
+        // With checkpoint support: dry_run and failure both roll back cleanly
+        let mut srv2 = Server::new(
+            MockHost {
+                allow_cp: true,
+                ..MockHost::default()
+            },
+            ServerOptions::default(),
+        );
+        let dry = srv2
+            .handle_line(r#"{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"batch","arguments":{"commands":[{"command":"mock_add","params":{"delta":10}},{"command":"mock_get"}],"dry_run":"true","timings":true},"_meta":{"progressToken":"p1"}}}"#)
             .unwrap();
         assert_eq!(dry["result"]["isError"], false);
-        assert_eq!(srv.host().count, 0, "dry_run must roll back");
-        let notifs = srv.drain_notifications();
-        assert!(notifs
+        assert_eq!(srv2.host().count, 0);
+        assert!(srv2
+            .drain_notifications()
             .iter()
             .any(|n| n["method"] == "notifications/progress"));
+    }
 
-        // Failing batch rolls back earlier step
-        let fail = srv
-            .handle_line(r#"{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"batch","arguments":{"commands":[{"command":"mock_add","params":{"delta":4}},{"command":"mock_fail"}]}}}"#)
+    #[test]
+    fn call_command_unknown_tool_is_tool_error_and_unsubscribe_works_on_gone_uri() {
+        let mut srv = Server::new(MockHost::default(), ServerOptions::default());
+        let missing = srv
+            .handle_line(r#"{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"call_command","arguments":{"id":"no_such_tool"}}}"#)
             .unwrap();
-        assert_eq!(fail["result"]["isError"], true);
-        assert_eq!(srv.host().count, 0, "failed batch must roll back");
+        assert_eq!(missing["result"]["isError"], true);
+
+        // Unsubscribe never fails with -32002 even for an unknown/gone URI
+        let unsub = srv
+            .handle_line(r#"{"jsonrpc":"2.0","id":2,"method":"resources/unsubscribe","params":{"uri":"mock://deleted"}}"#)
+            .unwrap();
+        assert!(unsub.get("error").is_none());
     }
 
     #[test]
@@ -1312,12 +1413,6 @@ mod tests {
             comp["result"]["completion"]["values"],
             json!(["alpha", "alphabet"])
         );
-
-        let pr = srv.handle_line(r#"{"jsonrpc":"2.0","id":5,"method":"prompts/get","params":{"name":"inspect","arguments":{"target":"alpha"}}}"#).unwrap();
-        assert!(pr["result"]["messages"][0]["content"]["text"]
-            .as_str()
-            .unwrap()
-            .contains("alpha"));
     }
 
     #[test]

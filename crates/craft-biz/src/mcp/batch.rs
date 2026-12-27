@@ -32,13 +32,23 @@ struct ParsedStep {
 
 /// Execute a `batch` call against `host` using `all_tools` for preflight validation.
 /// Returns `(result_json, is_error, emitted_progress_notifications)`.
+/// When `on_progress` is supplied, notifications are pushed incrementally as each step runs.
 pub fn run_batch<H: ToolHost>(
     host: &mut H,
     all_tools: &[Value],
     args: &Value,
     progress_token: Option<&Value>,
+    mut on_progress: Option<&mut dyn FnMut(Value)>,
 ) -> (Value, bool, Vec<Value>) {
     let mut progress_out = Vec::new();
+    let mut emit_progress = |notif: Value| {
+        if let Some(sink) = on_progress.as_deref_mut() {
+            sink(notif);
+        } else {
+            progress_out.push(notif);
+        }
+    };
+
     let Some(steps_val) = args.get("commands").and_then(Value::as_array) else {
         return (
             json!({ "error": "batch requires array `commands`" }),
@@ -115,7 +125,10 @@ pub fn run_batch<H: ToolHost>(
                 progress_out,
             );
         };
-        let raw_params = step.get("params").cloned().unwrap_or_else(|| json!({}));
+        let raw_params = match step.get("params") {
+            None | Some(Value::Null) => json!({}),
+            Some(v) => v.clone(),
+        };
         let coerced = match coerce_quoted_booleans(&def["inputSchema"], &raw_params) {
             Ok(v) => v,
             Err(e) => {
@@ -133,6 +146,13 @@ pub fn run_batch<H: ToolHost>(
                     "error": format!("batch step {idx} ({cmd}) failed preflight validation"),
                     "issues": issues
                 }),
+                true,
+                progress_out,
+            );
+        }
+        if let Err(e) = host.pre_call_check(&cmd, &coerced) {
+            return (
+                json!({ "error": format!("batch step {idx} ({cmd}): {e}") }),
                 true,
                 progress_out,
             );
@@ -194,10 +214,14 @@ pub fn run_batch<H: ToolHost>(
     let mut step_timings = Vec::new();
     let mut applied = Vec::new();
     let mut failed: Option<Value> = None;
+    let mut mutating_attempted = false;
 
     for (idx, step) in parsed.iter().enumerate() {
         if let Some(tok) = progress_token {
-            progress_out.push(progress_notification(tok, idx, total, &step.command));
+            emit_progress(progress_notification(tok, idx, total, &step.command));
+        }
+        if !step.read_only {
+            mutating_attempted = true;
         }
         let t_step = Instant::now();
         match host.call(&step.command, &step.params) {
@@ -238,7 +262,7 @@ pub fn run_batch<H: ToolHost>(
     }
 
     if let Some(tok) = progress_token {
-        progress_out.push(progress_notification(tok, results.len(), total, "complete"));
+        emit_progress(progress_notification(tok, results.len(), total, "complete"));
     }
 
     let mut rolled_back = false;
@@ -250,7 +274,8 @@ pub fn run_batch<H: ToolHost>(
                 Ok(()) => rolled_back = true,
                 Err(e) => restore_error = Some(e),
             }
-        } else if !has_mutating || applied.is_empty() {
+        } else if !mutating_attempted {
+            // Only claim rolled_back when no mutating step was ever attempted.
             rolled_back = true;
         }
     }

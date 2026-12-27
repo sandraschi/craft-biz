@@ -30,8 +30,8 @@ impl ParamCheck {
 }
 
 /// Coerce `"true"` / `"false"` strings (any case, trimmed) into JSON booleans for
-/// schema properties typed as `"boolean"` (or `anyOf` containing `"boolean"`).
-/// Refuses misleading strings like `"yes"`, `"1"`, or integer `1` when strictly boolean.
+/// schema properties typed strictly as `"boolean"` (and NOT also accepting `"string"`).
+/// Refuses misleading strings like `"yes"` or `"1"` on pure-boolean properties.
 pub fn coerce_quoted_booleans(schema: &Value, args: &Value) -> Result<Value, String> {
     let Some(obj) = args.as_object() else {
         return Ok(args.clone());
@@ -45,7 +45,8 @@ pub fn coerce_quoted_booleans(schema: &Value, args: &Value) -> Result<Value, Str
             out.insert(k.clone(), v.clone());
             continue;
         };
-        if accepts_type(prop, "boolean") {
+        // Only coerce when property accepts boolean and does NOT also accept string.
+        if accepts_type(prop, "boolean") && !accepts_type(prop, "string") {
             if let Some(s) = v.as_str() {
                 let lower = s.trim().to_ascii_lowercase();
                 if lower == "true" {
@@ -56,11 +57,9 @@ pub fn coerce_quoted_booleans(schema: &Value, args: &Value) -> Result<Value, Str
                     out.insert(k.clone(), Value::Bool(false));
                     continue;
                 }
-                if !accepts_type(prop, "string") {
-                    return Err(format!(
-                        "`{k}` must be true or false (got string {v}); example: {{\"{k}\": false}}"
-                    ));
-                }
+                return Err(format!(
+                    "`{k}` must be true or false (got string {v}); example: {{\"{k}\": false}}"
+                ));
             }
         }
         out.insert(k.clone(), v.clone());
@@ -88,6 +87,34 @@ fn type_matches(t: &str, v: &Value) -> bool {
         "array" => v.is_array(),
         "object" => v.is_object(),
         "null" => v.is_null(),
+        _ => true,
+    }
+}
+
+/// Evaluate whether `v` satisfies a single JSON Schema property node (including
+/// `type`, `enum`, `const`, and recursive `anyOf` branches).
+fn matches_schema_node(prop: &Value, v: &Value) -> bool {
+    if let Some(alts) = prop.get("anyOf").and_then(Value::as_array) {
+        if !alts.is_empty() {
+            return alts.iter().any(|alt| matches_schema_node(alt, v));
+        }
+    }
+    if let Some(c) = prop.get("const") {
+        if v != c {
+            return false;
+        }
+    }
+    if let Some(allowed) = prop.get("enum").and_then(Value::as_array) {
+        if !allowed.contains(v) {
+            return false;
+        }
+    }
+    match prop.get("type") {
+        Some(Value::String(t)) => type_matches(t, v),
+        Some(Value::Array(ts)) => ts
+            .iter()
+            .filter_map(Value::as_str)
+            .any(|t| type_matches(t, v)),
         _ => true,
     }
 }
@@ -137,7 +164,7 @@ fn closest_key<'a>(needle: &str, valid: &[&'a str]) -> Option<&'a str> {
 }
 
 /// Validate `args` against `tool_def["inputSchema"]` (top-level required keys,
-/// unknown keys with typo suggestions, JSON types, and enum values).
+/// unknown keys with typo suggestions, JSON types, `anyOf`, `const`, and `enum`).
 /// Returns a list of human-readable issues (empty = valid).
 pub fn validate_tool_args(tool_def: &Value, args: &Value) -> Vec<String> {
     let name = tool_def["name"].as_str().unwrap_or("tool");
@@ -154,10 +181,12 @@ pub fn validate_tool_args(tool_def: &Value, args: &Value) -> Vec<String> {
         }
     }
     let props = schema.get("properties").and_then(Value::as_object);
-    let allow_extra = schema
-        .get("additionalProperties")
-        .and_then(Value::as_bool)
-        .unwrap_or(false);
+    let additional_schema = schema.get("additionalProperties");
+    let allow_extra = match additional_schema {
+        Some(Value::Bool(b)) => *b,
+        Some(Value::Object(_)) => true,
+        _ => false,
+    };
     let valid_keys: Vec<&str> = props
         .map(|p| p.keys().map(String::as_str).collect())
         .unwrap_or_default();
@@ -180,41 +209,23 @@ pub fn validate_tool_args(tool_def: &Value, args: &Value) -> Vec<String> {
                         "{name}: unknown argument `{short_k}`; valid arguments: {list}"
                     ));
                 }
+            } else if let Some(extra_sub) = additional_schema.filter(|s| s.is_object()) {
+                if !v.is_null() && !matches_schema_node(extra_sub, v) {
+                    issues.push(format!(
+                        "{name}: extra argument `{k}` does not match additionalProperties schema"
+                    ));
+                }
             }
             continue;
         };
         if v.is_null() {
             continue;
         }
-        let types: Vec<&Value> = match prop.get("anyOf").and_then(Value::as_array) {
-            Some(alts) => alts.iter().filter_map(|a| a.get("type")).collect(),
-            None => prop.get("type").into_iter().collect(),
-        };
-        if !types.is_empty() {
-            let ok = types.iter().any(|t| match t {
-                Value::String(s) => type_matches(s, v),
-                Value::Array(ts) => ts
-                    .iter()
-                    .filter_map(Value::as_str)
-                    .any(|s| type_matches(s, v)),
-                _ => true,
-            });
-            if !ok {
-                let expected = if types.len() == 1 {
-                    types.first().copied().cloned().unwrap_or(Value::Null)
-                } else {
-                    Value::Array(types.into_iter().cloned().collect())
-                };
-                issues.push(format!("{name}: argument `{k}` must be of type {expected}"));
-            }
-        }
-        if let Some(allowed) = prop.get("enum").and_then(Value::as_array) {
-            if !allowed.contains(v) {
-                issues.push(format!(
-                    "{name}: argument `{k}` must be one of {}",
-                    Value::Array(allowed.clone())
-                ));
-            }
+        if !matches_schema_node(prop, v) {
+            issues.push(format!(
+                "{name}: argument `{k}` must match {}",
+                short_type(prop)
+            ));
         }
     }
     issues
@@ -296,6 +307,12 @@ pub fn compact_signature(schema: &Value) -> String {
 }
 
 fn short_type(prop: &Value) -> String {
+    if let Some(c) = prop.get("const") {
+        return match c.as_str() {
+            Some(s) => format!("\"{s}\""),
+            None => c.to_string(),
+        };
+    }
     if let Some(allowed) = prop.get("enum").and_then(Value::as_array) {
         let items: Vec<String> = allowed
             .iter()

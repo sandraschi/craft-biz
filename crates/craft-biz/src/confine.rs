@@ -8,16 +8,21 @@
 //!
 //! Security model (aligned with SolidCraft & `craft-mcp::roots`):
 //! - Pre-syscall lexical checks on Windows refuse UNC paths (`\\server\share`,
-//!   `//server/share`, `\\?\UNC\...`), device/NT paths (`\\.\...`, `\??\...`),
-//!   drive-relative paths (`C:foo`), alternate data streams (`:` in file name),
-//!   reserved device names (`CON`, `NUL`, `PRN`, `AUX`, `COM1`..`COM9`,
-//!   `LPT1`..`LPT9` with any extension), trailing dots/spaces, and 8.3 short
-//!   names (`PROGRA~1`) before touching the filesystem.
+//!   `//server/share`, `\\?\UNC\...` case-insensitively), NT/device namespaces
+//!   (`\\.\...`, `\??\...`, `\\?\GLOBALROOT\...`, `\\?\Volume{...}`, `\\?\PIPE\...`),
+//!   drive-relative paths (`C:` and `C:foo`), alternate data streams (`:` in file
+//!   name), reserved device names (`CON`, `NUL`, `PRN`, `AUX`, `COM1`..`COM9`,
+//!   `LPT1`..`LPT9`, `CONIN$`, `CONOUT$`, `CLOCK$` with any extension or space
+//!   before dot), trailing dots/spaces, and 8.3 short names (`PROGRA~1`).
 //! - Post-canonicalize verification re-checks resolved paths so symlinks and
 //!   junctions cannot escape allowed roots.
+//! - Write mode additionally inspects `symlink_metadata` on the destination path
+//!   itself (refusing symlinks and Windows reparse points) and canonicalizes any
+//!   existing target file.
 //! - [`Confinement::check_no_hidden`] additionally blocks hidden segments
 //!   (`.env`, `.git`, `.ssh`, `.aws`, `AppData`) for auto-scoped folders.
 
+use std::fs;
 use std::path::{Component, Path, PathBuf};
 
 #[derive(Debug, Clone, Default)]
@@ -81,10 +86,24 @@ impl Confinement {
                 Some(d) if !d.as_os_str().is_empty() => d.to_path_buf(),
                 _ => PathBuf::from("."),
             };
-            parent
+            let canon_parent = parent
                 .canonicalize()
-                .map_err(|e| format!("{}: {e}", parent.display()))?
-                .join(name)
+                .map_err(|e| format!("{}: {e}", parent.display()))?;
+            let candidate = canon_parent.join(name);
+            // Refuse overwriting a symlink or Windows junction/reparse point.
+            if let Ok(meta) = fs::symlink_metadata(&candidate) {
+                if is_symlink_or_reparse(&meta) {
+                    return Err(format!(
+                        "refused write through symlink/junction: {}",
+                        plain(candidate).display()
+                    ));
+                }
+                candidate
+                    .canonicalize()
+                    .map_err(|e| format!("{path}: {e}"))?
+            } else {
+                candidate
+            }
         } else {
             p.canonicalize().map_err(|e| format!("{path}: {e}"))?
         };
@@ -125,30 +144,57 @@ impl Confinement {
     }
 }
 
+fn is_symlink_or_reparse(meta: &fs::Metadata) -> bool {
+    if meta.file_type().is_symlink() {
+        return true;
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x0400;
+        if meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
+            return true;
+        }
+    }
+    false
+}
+
 /// Pre-syscall lexical safety checks protecting against Windows path smuggling.
 pub fn lexical_safety_check(raw: &str) -> Result<(), String> {
     if raw.contains('\0') {
         return Err("path contains NUL byte".into());
     }
     let normalized = raw.replace('/', "\\");
-    if normalized.starts_with(r"\\.\")
-        || normalized.starts_with(r"\??\")
-        || normalized.starts_with(r"\\?\UNC\")
-    {
-        return Err(format!("refused Windows device/NT/UNC path: {raw}"));
+    if normalized.starts_with(r"\\.\") || normalized.starts_with(r"\??\") {
+        return Err(format!("refused Windows device/NT path: {raw}"));
     }
-    if normalized.starts_with(r"\\") && !normalized.starts_with(r"\\?\") {
+    // Reject ANY `\\?\` verbatim path unless it is strictly `\\?\<ASCII-letter>:\...`
+    // (blocks `\\?\UNC\`, `\\?\unc\`, `\\?\GLOBALROOT\`, `\\?\Volume{...}`, `\\?\PIPE\`, etc.).
+    let body = if let Some(rest) = normalized.strip_prefix(r"\\?\") {
+        let rb = rest.as_bytes();
+        let is_plain_drive = rb.len() >= 3
+            && rb.first().is_some_and(u8::is_ascii_alphabetic)
+            && rb.get(1) == Some(&b':')
+            && rb.get(2) == Some(&b'\\');
+        if !is_plain_drive {
+            return Err(format!(
+                "refused non-drive Windows verbatim/UNC/NT path: {raw}"
+            ));
+        }
+        rest
+    } else if normalized.starts_with(r"\\") {
         return Err(format!("refused network UNC path: {raw}"));
-    }
-    // Strip optional verbatim drive prefix (`\\?\C:\...`) before inspecting components.
-    let body = normalized.strip_prefix(r"\\?\").unwrap_or(&normalized);
-    // Reject drive-relative paths like `C:foo` (colon at index 1 not followed by separator).
+    } else {
+        normalized.as_str()
+    };
+
+    // Reject drive-relative paths like `C:` or `C:foo` (colon at index 1 not followed by `\`).
     let bytes = body.as_bytes();
     let after_drive = if bytes.len() >= 2
         && bytes.first().is_some_and(u8::is_ascii_alphabetic)
         && bytes.get(1) == Some(&b':')
     {
-        if bytes.get(2).is_some_and(|&b| b != b'\\') {
+        if bytes.get(2) != Some(&b'\\') {
             return Err(format!("refused drive-relative path: {raw}"));
         }
         body.get(2..).unwrap_or("")
@@ -177,7 +223,8 @@ pub fn lexical_safety_check(raw: &str) -> Result<(), String> {
 }
 
 fn is_windows_reserved_device(seg: &str) -> bool {
-    let stem = seg.split('.').next().unwrap_or(seg);
+    // Win32 strips trailing spaces from the stem before checking device names (`CON .txt` -> `CON`).
+    let stem = seg.split('.').next().unwrap_or(seg).trim_end();
     let upper = stem.to_ascii_uppercase();
     matches!(
         upper.as_str(),
@@ -185,6 +232,9 @@ fn is_windows_reserved_device(seg: &str) -> bool {
             | "PRN"
             | "AUX"
             | "NUL"
+            | "CONIN$"
+            | "CONOUT$"
+            | "CLOCK$"
             | "COM1"
             | "COM2"
             | "COM3"
@@ -236,12 +286,12 @@ mod tests {
     #[test]
     fn confinement_modes_and_windows_fences() {
         let root = std::env::temp_dir().join(format!("craft-biz-confine-{}", std::process::id()));
-        std::fs::create_dir_all(&root).unwrap();
+        let _ = fs::remove_dir_all(&root);
+        fs::create_dir_all(&root).unwrap();
         let inside = root.join("a.txt");
-        std::fs::write(&inside, "x").unwrap();
+        fs::write(&inside, "x").unwrap();
         let path = inside.display().to_string();
 
-        // Tuple constructors stay 100% compatible
         assert!(Confinement(None).check(&path, false).is_ok());
         assert!(Confinement(Some(Vec::new()))
             .check(&path, false)
@@ -257,21 +307,31 @@ mod tests {
 
         // Hidden file fence when using check_no_hidden
         let dot = root.join(".env");
-        std::fs::write(&dot, "SECRET=1").unwrap();
+        fs::write(&dot, "SECRET=1").unwrap();
         assert!(c.check(&dot.display().to_string(), false).is_ok());
         assert!(c
             .check_no_hidden(&dot.display().to_string(), false)
             .is_err());
 
-        // Pre-syscall Windows lexical safety checks
+        // Pre-syscall Windows lexical safety checks (including C3 audit edge cases)
         for bad in [
             r"\\server\share\file.txt",
             "//server/share/file.txt",
+            r"\\?\UNC\server\share\file.txt",
+            r"\\?\unc\server\share\file.txt",
+            "//?/unc/server/share/file.txt",
+            r"\\?\GLOBALROOT\Device\HarddiskVolume1\Windows\win.ini",
+            r"\\?\Volume{01234567-89ab-cdef-0123-456789abcdef}\a.txt",
+            r"\\?\PIPE\namedpipe",
             r"\\.\PhysicalDrive0",
             r"\??\C:\Windows\win.ini",
+            "C:",
             "C:relative.txt",
             r"C:\tmp\foo.txt:ads",
             r"C:\tmp\CON.txt",
+            r"C:\tmp\CON .txt",
+            r"C:\tmp\CONIN$",
+            r"C:\tmp\CONOUT$",
             r"C:\tmp\nul",
             r"C:\PROGRA~1\app.exe",
             r"C:\tmp\trailing.",
@@ -282,11 +342,13 @@ mod tests {
             );
         }
 
+        // Valid verbatim drive path passes
+        assert!(lexical_safety_check(r"\\?\C:\Users\demo\file.txt").is_ok());
         assert_eq!(plain(PathBuf::from(r"\\?\D:\x")), PathBuf::from(r"D:\x"));
         assert_eq!(
             plain(PathBuf::from(r"\\?\UNC\srv\s")),
             PathBuf::from(r"\\?\UNC\srv\s")
         );
-        let _ = std::fs::remove_dir_all(&root);
+        let _ = fs::remove_dir_all(&root);
     }
 }

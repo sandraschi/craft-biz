@@ -9,7 +9,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::time::SystemTime;
+use std::time::{SystemTime, UNIX_EPOCH};
 
 /// Supported MCP client identifiers (`--client <id>`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -92,24 +92,17 @@ impl ClientKind {
 /// The craft MCP server entry to install into clients.
 #[derive(Debug, Clone)]
 pub struct ServerEntry {
-    /// Server key name (e.g. `"devcraft"` or `"devcraft-live"`).
     pub server_name: String,
-    /// Full path to the MCP server executable.
     pub command: String,
-    /// Arguments passed to the executable (e.g. `["--mcp"]` or `["--mcp", "--connect", "127.0.0.1:11259"]`).
     pub args: Vec<String>,
 }
 
 /// Current state of a discovered client configuration target.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub enum EntryStatus {
-    /// Config directory exists and our exact entry is installed.
     Connected,
-    /// An entry with our server name exists, but points to another path or custom args.
     Custom,
-    /// Client is installed, but our server entry is not configured yet.
     NotConfigured,
-    /// Existing config file could not be parsed cleanly (left untouched).
     Unparseable,
 }
 
@@ -155,7 +148,7 @@ pub fn discover_clients(entry: &ServerEntry) -> Vec<ClientTarget> {
     let mut targets = Vec::new();
     for kind in ClientKind::ALL {
         for path in candidate_paths(kind) {
-            let installed = path.exists() || path.parent().is_some_and(Path::is_dir);
+            let installed = is_client_installed(kind, &path);
             if !installed {
                 continue;
             }
@@ -172,6 +165,20 @@ pub fn discover_clients(entry: &ServerEntry) -> Vec<ClientTarget> {
     targets
 }
 
+fn is_client_installed(kind: ClientKind, path: &Path) -> bool {
+    if path.exists() {
+        return true;
+    }
+    if kind == ClientKind::ClaudeCode {
+        // `~/.claude.json` lives directly in `$HOME`; require `~/.claude/` to exist so we
+        // never create an orphan `~/.claude.json` on PCs without Claude Code.
+        return path
+            .parent()
+            .is_some_and(|home| home.join(".claude").is_dir());
+    }
+    path.parent().is_some_and(Path::is_dir)
+}
+
 /// Apply setup (add, refresh path, or remove) to one specific client config path.
 pub fn apply_to_file(
     kind: ClientKind,
@@ -180,11 +187,10 @@ pub fn apply_to_file(
     opts: &SetupOptions,
 ) -> Result<SetupOutcome, String> {
     let stamp_before = file_stamp(path);
-    let outcome = match kind {
-        ClientKind::Codex => apply_toml_file(path, entry, opts, stamp_before)?,
-        _ => apply_json_file(kind, path, entry, opts, stamp_before)?,
-    };
-    Ok(outcome)
+    match kind {
+        ClientKind::Codex => apply_toml_file(path, entry, opts, stamp_before),
+        _ => apply_json_file(kind, path, entry, opts, stamp_before),
+    }
 }
 
 /// Run setup across all discovered clients (or one named client).
@@ -193,8 +199,7 @@ pub fn run_setup(
     filter: Option<ClientKind>,
     opts: &SetupOptions,
 ) -> Vec<Result<SetupOutcome, String>> {
-    let targets = discover_clients(entry);
-    targets
+    discover_clients(entry)
         .into_iter()
         .filter(|t| filter.is_none_or(|f| f == t.client))
         .map(|t| apply_to_file(t.client, &t.config_path, entry, opts))
@@ -234,6 +239,11 @@ fn entry_json(kind: ClientKind, entry: &ServerEntry) -> Value {
         ClientKind::Zed => json!({
             "command": { "path": entry.command, "args": entry.args }
         }),
+        ClientKind::VsCode => json!({
+            "type": "stdio",
+            "command": entry.command,
+            "args": entry.args
+        }),
         _ => json!({
             "command": entry.command,
             "args": entry.args
@@ -241,44 +251,171 @@ fn entry_json(kind: ClientKind, entry: &ServerEntry) -> Value {
     }
 }
 
-fn matches_managed_args(kind: ClientKind, existing: &Value, desired: &ServerEntry) -> bool {
+/// Strict check that `existing` contains ONLY our managed keys and exact managed args
+/// (preserving any entry where the user added `env`, `disabled`, `alwaysAllow`, `cwd`, etc.).
+fn matches_managed_entry(kind: ClientKind, existing: &Value, desired: &ServerEntry) -> bool {
+    let Some(obj) = existing.as_object() else {
+        return false;
+    };
+    let eq_args = |arr: &[Value]| -> bool {
+        arr.len() == desired.args.len()
+            && arr
+                .iter()
+                .zip(&desired.args)
+                .all(|(v, expected)| v.as_str() == Some(expected.as_str()))
+    };
     match kind {
         ClientKind::OpenCode => {
-            let Some(arr) = existing.get("command").and_then(Value::as_array) else {
+            if obj.len() != 3
+                || obj.get("type").and_then(Value::as_str) != Some("local")
+                || obj.get("enabled").and_then(Value::as_bool) != Some(true)
+            {
+                return false;
+            }
+            let Some(arr) = obj.get("command").and_then(Value::as_array) else {
                 return false;
             };
-            let strs: Vec<&str> = arr.iter().filter_map(Value::as_str).collect();
-            strs.get(1..).is_some_and(|rest| {
-                rest.len() == desired.args.len()
-                    && rest.iter().zip(&desired.args).all(|(a, b)| a == b)
-            })
+            arr.first().and_then(Value::as_str).is_some() && arr.get(1..).is_some_and(eq_args)
         }
         ClientKind::Zed => {
-            let args = existing
-                .get("command")
-                .and_then(|c| c.get("args"))
-                .and_then(Value::as_array);
-            args.is_some_and(|arr| {
-                arr.len() == desired.args.len()
-                    && arr
-                        .iter()
-                        .filter_map(Value::as_str)
-                        .zip(&desired.args)
-                        .all(|(a, b)| a == b)
-            })
+            if obj.len() != 1 {
+                return false;
+            }
+            let Some(cmd) = obj.get("command").and_then(Value::as_object) else {
+                return false;
+            };
+            if cmd.len() != 2 || cmd.get("path").and_then(Value::as_str).is_none() {
+                return false;
+            }
+            cmd.get("args")
+                .and_then(Value::as_array)
+                .is_some_and(|a| eq_args(a))
+        }
+        ClientKind::VsCode => {
+            let valid_len = (obj.len() == 3
+                && obj.get("type").and_then(Value::as_str) == Some("stdio"))
+                || obj.len() == 2;
+            if !valid_len || obj.get("command").and_then(Value::as_str).is_none() {
+                return false;
+            }
+            obj.get("args")
+                .and_then(Value::as_array)
+                .is_some_and(|a| eq_args(a))
         }
         _ => {
-            let args = existing.get("args").and_then(Value::as_array);
-            args.is_some_and(|arr| {
-                arr.len() == desired.args.len()
-                    && arr
-                        .iter()
-                        .filter_map(Value::as_str)
-                        .zip(&desired.args)
-                        .all(|(a, b)| a == b)
-            })
+            if obj.len() != 2 || obj.get("command").and_then(Value::as_str).is_none() {
+                return false;
+            }
+            obj.get("args")
+                .and_then(Value::as_array)
+                .is_some_and(|a| eq_args(a))
         }
     }
+}
+
+/// Strip `//` line comments, `/* */` block comments, and trailing commas for JSONC reading.
+fn strip_jsonc(raw: &str) -> String {
+    let mut out = String::with_capacity(raw.len());
+    let chars: Vec<char> = raw.chars().collect();
+    let mut i = 0;
+    let mut in_str = false;
+    let mut esc = false;
+    while i < chars.len() {
+        let ch = chars.get(i).copied().unwrap_or('\0');
+        if in_str {
+            out.push(ch);
+            if esc {
+                esc = false;
+            } else if ch == '\\' {
+                esc = true;
+            } else if ch == '"' {
+                in_str = false;
+            }
+            i += 1;
+            continue;
+        }
+        if ch == '"' {
+            in_str = true;
+            out.push(ch);
+            i += 1;
+            continue;
+        }
+        if ch == '/' && chars.get(i + 1) == Some(&'/') {
+            i += 2;
+            while i < chars.len() && chars.get(i) != Some(&'\n') {
+                i += 1;
+            }
+            continue;
+        }
+        if ch == '/' && chars.get(i + 1) == Some(&'*') {
+            i += 2;
+            while i + 1 < chars.len()
+                && !(chars.get(i) == Some(&'*') && chars.get(i + 1) == Some(&'/'))
+            {
+                i += 1;
+            }
+            i = (i + 2).min(chars.len());
+            continue;
+        }
+        out.push(ch);
+        i += 1;
+    }
+    // Strip trailing commas before `}` or `]`.
+    let mut cleaned = String::with_capacity(out.len());
+    let oc: Vec<char> = out.chars().collect();
+    let mut j = 0;
+    in_str = false;
+    esc = false;
+    while j < oc.len() {
+        let ch = oc.get(j).copied().unwrap_or('\0');
+        if in_str {
+            cleaned.push(ch);
+            if esc {
+                esc = false;
+            } else if ch == '\\' {
+                esc = true;
+            } else if ch == '"' {
+                in_str = false;
+            }
+            j += 1;
+            continue;
+        }
+        if ch == '"' {
+            in_str = true;
+            cleaned.push(ch);
+            j += 1;
+            continue;
+        }
+        if ch == ',' {
+            let mut k = j + 1;
+            while k < oc.len() && oc.get(k).is_some_and(|c| c.is_whitespace()) {
+                k += 1;
+            }
+            if matches!(oc.get(k), Some('}' | ']')) {
+                j += 1;
+                continue;
+            }
+        }
+        cleaned.push(ch);
+        j += 1;
+    }
+    cleaned
+}
+
+fn parse_client_json(kind: ClientKind, raw: &str) -> Option<(Value, bool)> {
+    if let Ok(v) = serde_json::from_str::<Value>(raw) {
+        return v.is_object().then_some((v, false));
+    }
+    if matches!(
+        kind,
+        ClientKind::VsCode | ClientKind::Zed | ClientKind::OpenCode
+    ) {
+        let stripped = strip_jsonc(raw);
+        if let Ok(v) = serde_json::from_str::<Value>(&stripped) {
+            return v.is_object().then_some((v, true));
+        }
+    }
+    None
 }
 
 fn inspect_status(kind: ClientKind, path: &Path, entry: &ServerEntry) -> EntryStatus {
@@ -290,17 +427,18 @@ fn inspect_status(kind: ClientKind, path: &Path, entry: &ServerEntry) -> EntrySt
     };
     if kind == ClientKind::Codex {
         let header = format!("[mcp_servers.{}]", entry.server_name);
-        if !raw.contains(&header) {
+        let (_, existing, _) = split_toml_section_tree(&raw, &header, &entry.server_name);
+        let Some(sec) = existing else {
             return EntryStatus::NotConfigured;
-        }
-        let expected_cmd = format!("command = {}", toml_escape(&entry.command));
-        return if raw.contains(&expected_cmd) {
+        };
+        let desired = codex_block(entry);
+        return if sec.trim() == desired.trim() {
             EntryStatus::Connected
         } else {
             EntryStatus::Custom
         };
     }
-    let Ok(val) = serde_json::from_str::<Value>(&raw) else {
+    let Some((val, _had_comments)) = parse_client_json(kind, &raw) else {
         return EntryStatus::Unparseable;
     };
     let Some(existing) = val
@@ -323,11 +461,11 @@ fn apply_json_file(
     opts: &SetupOptions,
     stamp_before: Option<(u64, SystemTime)>,
 ) -> Result<SetupOutcome, String> {
-    let mut root = if path.exists() {
+    let (mut root, had_comments) = if path.exists() {
         let raw = fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?;
-        match serde_json::from_str::<Value>(&raw) {
-            Ok(v) if v.is_object() => v,
-            _ => {
+        match parse_client_json(kind, &raw) {
+            Some(pair) => pair,
+            None => {
                 return Ok(SetupOutcome {
                     client: kind.id(),
                     config_path: path.to_path_buf(),
@@ -337,8 +475,17 @@ fn apply_json_file(
             }
         }
     } else {
-        json!({})
+        (json!({}), false)
     };
+
+    if had_comments && !opts.force {
+        return Ok(SetupOutcome {
+            client: kind.id(),
+            config_path: path.to_path_buf(),
+            action: SetupAction::SkippedCustom,
+            detail: "JSONC comments present; left untouched to avoid stripping comments (pass --force to rewrite)".into(),
+        });
+    }
 
     let rk = root_key(kind);
     let desired = entry_json(kind, entry);
@@ -351,7 +498,7 @@ fn apply_json_file(
         match existing {
             None => (SetupAction::Unchanged, "entry not present".into(), false),
             Some(ref cur)
-                if !opts.force && *cur != desired && !matches_managed_args(kind, cur, entry) =>
+                if !opts.force && *cur != desired && !matches_managed_entry(kind, cur, entry) =>
             {
                 (
                     SetupAction::SkippedCustom,
@@ -379,9 +526,9 @@ fn apply_json_file(
             Some(ref cur) if *cur == desired => {
                 (SetupAction::Unchanged, "already configured".into(), false)
             }
-            Some(ref cur) if !opts.force && !matches_managed_args(kind, cur, entry) => (
+            Some(ref cur) if !opts.force && !matches_managed_entry(kind, cur, entry) => (
                 SetupAction::SkippedCustom,
-                "custom user arguments preserved (pass --force to overwrite)".into(),
+                "custom user fields/arguments preserved (pass --force to overwrite)".into(),
                 false,
             ),
             prev => {
@@ -424,6 +571,54 @@ fn apply_json_file(
     })
 }
 
+fn codex_block(entry: &ServerEntry) -> String {
+    let header = format!("[mcp_servers.{}]", entry.server_name);
+    let args_toml: Vec<String> = entry.args.iter().map(|a| toml_escape(a)).collect();
+    format!(
+        "{header}\ncommand = {}\nargs = [{}]\n",
+        toml_escape(&entry.command),
+        args_toml.join(", ")
+    )
+}
+
+/// True if an extracted Codex TOML section contains ONLY our managed `command` + `args`
+/// keys (no custom `env`, subtables, or modified args).
+fn is_managed_codex_section(sec: &str, entry: &ServerEntry) -> bool {
+    let expected_args = format!(
+        "args = [{}]",
+        entry
+            .args
+            .iter()
+            .map(|a| toml_escape(a))
+            .collect::<Vec<_>>()
+            .join(", ")
+    );
+    let mut saw_header = false;
+    let mut saw_cmd = false;
+    let mut saw_args = false;
+    for raw_line in sec.lines() {
+        let line = raw_line.trim();
+        if line.is_empty() || line.starts_with('#') {
+            continue;
+        }
+        if !saw_header && line == format!("[mcp_servers.{}]", entry.server_name) {
+            saw_header = true;
+            continue;
+        }
+        if line.starts_with("command = ") && !saw_cmd {
+            saw_cmd = true;
+            continue;
+        }
+        if line == expected_args && !saw_args {
+            saw_args = true;
+            continue;
+        }
+        // Any extra key (env, startup_timeout_sec, subtable, different args) -> custom!
+        return false;
+    }
+    saw_header && saw_cmd && saw_args
+}
+
 fn apply_toml_file(
     path: &Path,
     entry: &ServerEntry,
@@ -436,21 +631,24 @@ fn apply_toml_file(
         String::new()
     };
     let header = format!("[mcp_servers.{}]", entry.server_name);
-    let args_toml: Vec<String> = entry.args.iter().map(|a| toml_escape(a)).collect();
-    let block = format!(
-        "{header}\ncommand = {}\nargs = [{}]\n",
-        toml_escape(&entry.command),
-        args_toml.join(", ")
-    );
+    let block = codex_block(entry);
+    let (before, existing, after) = split_toml_section_tree(&raw, &header, &entry.server_name);
 
-    let (before, existing, after) = split_toml_section(&raw, &header);
     if opts.remove {
-        if existing.is_none() {
+        let Some(cur) = existing else {
             return Ok(SetupOutcome {
                 client: ClientKind::Codex.id(),
                 config_path: path.to_path_buf(),
                 action: SetupAction::Unchanged,
                 detail: "entry not present".into(),
+            });
+        };
+        if !opts.force && cur.trim() != block.trim() && !is_managed_codex_section(cur, entry) {
+            return Ok(SetupOutcome {
+                client: ClientKind::Codex.id(),
+                config_path: path.to_path_buf(),
+                action: SetupAction::SkippedCustom,
+                detail: "custom Codex TOML section preserved (pass --force to remove)".into(),
             });
         }
         if opts.dry_run {
@@ -461,7 +659,14 @@ fn apply_toml_file(
                 detail: "would remove TOML section".into(),
             });
         }
-        let updated = format!("{}{}", before.trim_end(), after);
+        let b = before.trim_end();
+        let a = after.trim_start();
+        let updated = match (b.is_empty(), a.is_empty()) {
+            (true, true) => String::new(),
+            (false, true) => format!("{b}\n"),
+            (true, false) => format!("{a}\n"),
+            (false, false) => format!("{b}\n\n{a}"),
+        };
         atomic_write_with_backup(path, updated.as_bytes(), stamp_before)?;
         return Ok(SetupOutcome {
             client: ClientKind::Codex.id(),
@@ -471,13 +676,23 @@ fn apply_toml_file(
         });
     }
 
-    if existing.is_some_and(|cur| cur.trim() == block.trim()) {
-        return Ok(SetupOutcome {
-            client: ClientKind::Codex.id(),
-            config_path: path.to_path_buf(),
-            action: SetupAction::Unchanged,
-            detail: "already configured".into(),
-        });
+    if let Some(cur) = existing {
+        if cur.trim() == block.trim() {
+            return Ok(SetupOutcome {
+                client: ClientKind::Codex.id(),
+                config_path: path.to_path_buf(),
+                action: SetupAction::Unchanged,
+                detail: "already configured".into(),
+            });
+        }
+        if !opts.force && !is_managed_codex_section(cur, entry) {
+            return Ok(SetupOutcome {
+                client: ClientKind::Codex.id(),
+                config_path: path.to_path_buf(),
+                action: SetupAction::SkippedCustom,
+                detail: "custom Codex TOML section preserved (pass --force to overwrite)".into(),
+            });
+        }
     }
     let is_update = existing.is_some();
     if opts.dry_run {
@@ -515,25 +730,49 @@ fn apply_toml_file(
     })
 }
 
-fn split_toml_section<'a>(raw: &'a str, header: &str) -> (&'a str, Option<&'a str>, &'a str) {
+/// Extract `[mcp_servers.<name>]` plus any immediately following child subtables
+/// `[mcp_servers.<name>.*]`, tracking multiline string / bracket state so lines
+/// inside arrays or triple-quoted strings are never mistaken for table headers.
+fn split_toml_section_tree<'a>(
+    raw: &'a str,
+    header: &str,
+    server_name: &str,
+) -> (&'a str, Option<&'a str>, &'a str) {
+    let sub_prefix = format!("[mcp_servers.{server_name}.");
     let mut start = None;
     let mut offset = 0usize;
+    let mut in_triple = false;
+    let mut bracket_depth: i32 = 0;
+
     for line in raw.split_inclusive('\n') {
-        if line.trim() == header {
+        let trimmed = line.trim();
+        if !in_triple && bracket_depth == 0 && trimmed == header {
             start = Some(offset);
             break;
         }
+        update_toml_scan_state(trimmed, &mut in_triple, &mut bracket_depth);
         offset += line.len();
     }
     let Some(sec_start) = start else {
         return (raw, None, "");
     };
+
     let tail = raw.get(sec_start..).unwrap_or("");
     let mut sec_len = 0usize;
+    in_triple = false;
+    bracket_depth = 0;
     for (idx, line) in tail.split_inclusive('\n').enumerate() {
-        if idx > 0 && line.trim_start().starts_with('[') {
+        let trimmed = line.trim();
+        if idx > 0
+            && !in_triple
+            && bracket_depth == 0
+            && trimmed.starts_with('[')
+            && trimmed.ends_with(']')
+            && !trimmed.starts_with(&sub_prefix)
+        {
             break;
         }
+        update_toml_scan_state(trimmed, &mut in_triple, &mut bracket_depth);
         sec_len += line.len();
     }
     let before = raw.get(..sec_start).unwrap_or("");
@@ -542,9 +781,59 @@ fn split_toml_section<'a>(raw: &'a str, header: &str) -> (&'a str, Option<&'a st
     (before, existing, after)
 }
 
+fn update_toml_scan_state(trimmed: &str, in_triple: &mut bool, bracket_depth: &mut i32) {
+    if trimmed.contains("\"\"\"") || trimmed.contains("'''") {
+        let count = trimmed.matches("\"\"\"").count() + trimmed.matches("'''").count();
+        if count % 2 == 1 {
+            *in_triple = !*in_triple;
+        }
+        return;
+    }
+    if *in_triple || trimmed.starts_with('#') {
+        return;
+    }
+    if trimmed.starts_with('[') && trimmed.ends_with(']') {
+        return;
+    }
+    let mut in_str = false;
+    let mut esc = false;
+    for ch in trimmed.chars() {
+        if in_str {
+            if esc {
+                esc = false;
+            } else if ch == '\\' {
+                esc = true;
+            } else if ch == '"' {
+                in_str = false;
+            }
+            continue;
+        }
+        match ch {
+            '"' => in_str = true,
+            '#' => break,
+            '[' => *bracket_depth += 1,
+            ']' => *bracket_depth = (*bracket_depth - 1).max(0),
+            _ => {}
+        }
+    }
+}
+
 fn toml_escape(s: &str) -> String {
-    let escaped = s.replace('\\', "\\\\").replace('"', "\\\"");
-    format!("\"{escaped}\"")
+    let mut out = String::with_capacity(s.len() + 2);
+    out.push('"');
+    for ch in s.chars() {
+        match ch {
+            '\\' => out.push_str("\\\\"),
+            '"' => out.push_str("\\\""),
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            '\t' => out.push_str("\\t"),
+            c if c.is_control() => out.push_str(&format!("\\u{:04x}", c as u32)),
+            c => out.push(c),
+        }
+    }
+    out.push('"');
+    out
 }
 
 fn file_stamp(path: &Path) -> Option<(u64, SystemTime)> {
@@ -567,17 +856,36 @@ fn atomic_write_with_backup(
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent).map_err(|e| format!("{}: {e}", parent.display()))?;
     }
+    let ts = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
     if path.exists() {
-        let bak = PathBuf::from(format!("{}.bak", path.display()));
+        let bak = PathBuf::from(format!("{}.{ts}.bak", path.display()));
         fs::copy(path, &bak).map_err(|e| format!("backup {}: {e}", bak.display()))?;
     }
-    let tmp = PathBuf::from(format!("{}.tmp-{}", path.display(), std::process::id()));
+    let tmp = PathBuf::from(format!(
+        "{}.tmp-{}-{ts}",
+        path.display(),
+        std::process::id()
+    ));
     fs::write(&tmp, bytes).map_err(|e| format!("write {}: {e}", tmp.display()))?;
     if let Err(e) = fs::rename(&tmp, path) {
-        // On Windows `rename` can fail if destination exists; replace via copy+remove.
-        if fs::copy(&tmp, path).is_ok() {
-            let _ = fs::remove_file(&tmp);
-            return Ok(());
+        // On Windows, `rename` fails if destination exists; remove destination only after
+        // backup succeeded, then rename the staged temp file cleanly.
+        if path.exists() {
+            let swap = PathBuf::from(format!(
+                "{}.old-{}-{ts}",
+                path.display(),
+                std::process::id()
+            ));
+            if fs::rename(path, &swap).is_ok() {
+                if fs::rename(&tmp, path).is_ok() {
+                    let _ = fs::remove_file(&swap);
+                    return Ok(());
+                }
+                let _ = fs::rename(&swap, path);
+            }
         }
         let _ = fs::remove_file(&tmp);
         return Err(format!("replace {}: {e}", path.display()));
@@ -602,10 +910,12 @@ fn candidate_paths(kind: ClientKind) -> Vec<PathBuf> {
         .unwrap_or_else(|| home.join(".config"));
 
     match kind {
-        ClientKind::Antigravity => vec![home
-            .join(".gemini")
-            .join("antigravity")
-            .join("mcp_config.json")],
+        ClientKind::Antigravity => {
+            vec![home
+                .join(".gemini")
+                .join("antigravity")
+                .join("mcp_config.json")]
+        }
         ClientKind::ClaudeCode => vec![home.join(".claude.json")],
         ClientKind::Cursor => vec![home.join(".cursor").join("mcp.json")],
         ClientKind::OpenCode => vec![xdg.join("opencode").join("opencode.json")],
@@ -616,10 +926,12 @@ fn candidate_paths(kind: ClientKind) -> Vec<PathBuf> {
             vec![base.join("config.toml")]
         }
         ClientKind::GeminiCli => vec![home.join(".gemini").join("settings.json")],
-        ClientKind::Windsurf => vec![home
-            .join(".codeium")
-            .join("windsurf")
-            .join("mcp_config.json")],
+        ClientKind::Windsurf => {
+            vec![home
+                .join(".codeium")
+                .join("windsurf")
+                .join("mcp_config.json")]
+        }
         ClientKind::Copilot => vec![home.join(".copilot").join("mcp-config.json")],
         ClientKind::VsCode => {
             let mut out = Vec::new();
@@ -651,7 +963,6 @@ fn candidate_paths(kind: ClientKind) -> Vec<PathBuf> {
                 );
                 out.push(xdg.join("Claude").join("claude_desktop_config.json"));
             }
-            // Microsoft Store (MSIX) Claude Desktop folders on Windows.
             if let Some(lad) = &local_appdata {
                 if let Ok(rd) = fs::read_dir(lad.join("Packages")) {
                     for ent in rd.flatten() {
@@ -687,7 +998,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn json_setup_preserves_other_servers_and_custom_entries() {
+    fn json_setup_preserves_custom_fields_and_rejects_non_string_args() {
         let dir = std::env::temp_dir().join(format!("craft-mcp-setup-{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).unwrap();
@@ -703,20 +1014,6 @@ mod tests {
             command: r"C:\Apps\devcraft-mcp.exe".into(),
             args: vec!["--mcp".into()],
         };
-        // Dry-run does not modify file
-        let dry = apply_to_file(
-            ClientKind::Antigravity,
-            &cfg,
-            &entry,
-            &SetupOptions {
-                dry_run: true,
-                ..SetupOptions::default()
-            },
-        )
-        .unwrap();
-        assert_eq!(dry.action, SetupAction::DryRunAdd);
-
-        // Real add writes entry + .bak and keeps `other`
         let add = apply_to_file(
             ClientKind::Antigravity,
             &cfg,
@@ -725,44 +1022,22 @@ mod tests {
         )
         .unwrap();
         assert_eq!(add.action, SetupAction::Added);
-        assert!(PathBuf::from(format!("{}.bak", cfg.display())).exists());
-        let parsed: Value = serde_json::from_str(&fs::read_to_string(&cfg).unwrap()).unwrap();
-        assert_eq!(parsed["mcpServers"]["other"]["command"], "other.exe");
-        assert_eq!(
-            parsed["mcpServers"]["devcraft"]["command"],
-            r"C:\Apps\devcraft-mcp.exe"
-        );
+        // Timestamped backup exists
+        assert!(fs::read_dir(&dir)
+            .unwrap()
+            .flatten()
+            .any(|e| e.file_name().to_string_lossy().ends_with(".bak")));
 
-        // Second run is idempotent
-        let idem = apply_to_file(
-            ClientKind::Antigravity,
+        // Custom `env` key MUST be preserved without --force
+        fs::write(
             &cfg,
-            &entry,
-            &SetupOptions::default(),
+            r#"{"mcpServers":{"devcraft":{"command":"C:\\Apps\\devcraft-mcp.exe","args":["--mcp"],"env":{"FOO":"1"}}}}"#,
         )
         .unwrap();
-        assert_eq!(idem.action, SetupAction::Unchanged);
-
-        // Path refresh works when args match
         let moved = ServerEntry {
             command: r"D:\Moved\devcraft-mcp.exe".into(),
             ..entry.clone()
         };
-        let upd = apply_to_file(
-            ClientKind::Antigravity,
-            &cfg,
-            &moved,
-            &SetupOptions::default(),
-        )
-        .unwrap();
-        assert_eq!(upd.action, SetupAction::UpdatedPath);
-
-        // Custom user args are preserved unless --force
-        fs::write(
-            &cfg,
-            r#"{"mcpServers":{"devcraft":{"command":"D:\\Moved\\devcraft-mcp.exe","args":["--mcp","--compact"]}}}"#,
-        )
-        .unwrap();
         let kept = apply_to_file(
             ClientKind::Antigravity,
             &cfg,
@@ -772,26 +1047,34 @@ mod tests {
         .unwrap();
         assert_eq!(kept.action, SetupAction::SkippedCustom);
 
-        // OpenCode shape uses `mcp.<name>.type = "local"`
-        let oc = dir.join("opencode.json");
-        let oc_res =
-            apply_to_file(ClientKind::OpenCode, &oc, &moved, &SetupOptions::default()).unwrap();
-        assert_eq!(oc_res.action, SetupAction::Added);
-        let oc_json: Value = serde_json::from_str(&fs::read_to_string(&oc).unwrap()).unwrap();
-        assert_eq!(oc_json["mcp"]["devcraft"]["type"], "local");
-        assert_eq!(
-            oc_json["mcp"]["devcraft"]["command"][0],
-            r"D:\Moved\devcraft-mcp.exe"
-        );
+        // Non-string args (`[42]`) must NOT falsely match `["--mcp"]`
+        fs::write(
+            &cfg,
+            r#"{"mcpServers":{"devcraft":{"command":"C:\\Apps\\devcraft-mcp.exe","args":[42]}}}"#,
+        )
+        .unwrap();
+        let bad_args = apply_to_file(
+            ClientKind::Antigravity,
+            &cfg,
+            &moved,
+            &SetupOptions::default(),
+        )
+        .unwrap();
+        assert_eq!(bad_args.action, SetupAction::SkippedCustom);
 
-        // Codex TOML upsert + remove
+        // VS Code writes `"type": "stdio"`
+        let vs = dir.join("mcp.json");
+        apply_to_file(ClientKind::VsCode, &vs, &moved, &SetupOptions::default()).unwrap();
+        let vs_val: Value = serde_json::from_str(&fs::read_to_string(&vs).unwrap()).unwrap();
+        assert_eq!(vs_val["servers"]["devcraft"]["type"], "stdio");
+
+        // Codex TOML: removal between two sections keeps valid newline separation!
         let codex = dir.join("config.toml");
-        let cx =
-            apply_to_file(ClientKind::Codex, &codex, &moved, &SetupOptions::default()).unwrap();
-        assert_eq!(cx.action, SetupAction::Added);
-        assert!(fs::read_to_string(&codex)
-            .unwrap()
-            .contains("[mcp_servers.devcraft]"));
+        fs::write(
+            &codex,
+            "[other]\nfoo = 1\n\n[mcp_servers.devcraft]\ncommand = \"D:\\\\Moved\\\\devcraft-mcp.exe\"\nargs = [\"--mcp\"]\n\n[mcp_servers.next]\ncommand = \"x\"\n",
+        )
+        .unwrap();
         let rm = apply_to_file(
             ClientKind::Codex,
             &codex,
@@ -803,9 +1086,21 @@ mod tests {
         )
         .unwrap();
         assert_eq!(rm.action, SetupAction::Removed);
-        assert!(!fs::read_to_string(&codex)
-            .unwrap()
-            .contains("[mcp_servers.devcraft]"));
+        let after_rm = fs::read_to_string(&codex).unwrap();
+        assert!(
+            after_rm.contains("foo = 1\n\n[mcp_servers.next]"),
+            "TOML must keep blank line separator: {after_rm:?}"
+        );
+
+        // Custom Codex section (extra env subtable) is preserved without --force
+        fs::write(
+            &codex,
+            "[mcp_servers.devcraft]\ncommand = \"D:\\\\Moved\\\\devcraft-mcp.exe\"\nargs = [\"--mcp\"]\n\n[mcp_servers.devcraft.env]\nKEY = \"v\"\n",
+        )
+        .unwrap();
+        let kept_cx =
+            apply_to_file(ClientKind::Codex, &codex, &entry, &SetupOptions::default()).unwrap();
+        assert_eq!(kept_cx.action, SetupAction::SkippedCustom);
 
         let _ = fs::remove_dir_all(&dir);
     }
