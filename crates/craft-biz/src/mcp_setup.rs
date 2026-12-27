@@ -732,6 +732,39 @@ fn apply_toml_file(
 
 /// Extract `[mcp_servers.<name>]` plus any immediately following child subtables
 /// `[mcp_servers.<name>.*]`, tracking multiline string / bracket state so lines
+fn strip_toml_line_comment(line: &str) -> &str {
+    let bytes = line.as_bytes();
+    let mut i = 0;
+    let mut in_double = false;
+    let mut in_single = false;
+    let mut escaped = false;
+    while i < bytes.len() {
+        let b = bytes[i];
+        if in_double {
+            if escaped {
+                escaped = false;
+            } else if b == b'\\' {
+                escaped = true;
+            } else if b == b'"' {
+                in_double = false;
+            }
+        } else if in_single {
+            if b == b'\'' {
+                in_single = false;
+            }
+        } else {
+            match b {
+                b'"' => in_double = true,
+                b'\'' => in_single = true,
+                b'#' => return line[..i].trim(),
+                _ => {}
+            }
+        }
+        i += 1;
+    }
+    line.trim()
+}
+
 /// inside arrays or triple-quoted strings are never mistaken for table headers.
 fn split_toml_section_tree<'a>(
     raw: &'a str,
@@ -746,7 +779,8 @@ fn split_toml_section_tree<'a>(
 
     for line in raw.split_inclusive('\n') {
         let trimmed = line.trim();
-        if !in_triple && bracket_depth == 0 && trimmed == header {
+        let code = strip_toml_line_comment(trimmed);
+        if !in_triple && bracket_depth == 0 && code == header {
             start = Some(offset);
             break;
         }
@@ -763,12 +797,13 @@ fn split_toml_section_tree<'a>(
     bracket_depth = 0;
     for (idx, line) in tail.split_inclusive('\n').enumerate() {
         let trimmed = line.trim();
+        let code = strip_toml_line_comment(trimmed);
         if idx > 0
             && !in_triple
             && bracket_depth == 0
-            && trimmed.starts_with('[')
-            && trimmed.ends_with(']')
-            && !trimmed.starts_with(&sub_prefix)
+            && code.starts_with('[')
+            && code.ends_with(']')
+            && !code.starts_with(&sub_prefix)
         {
             break;
         }
@@ -792,7 +827,8 @@ fn update_toml_scan_state(trimmed: &str, in_triple: &mut bool, bracket_depth: &m
     if *in_triple || trimmed.starts_with('#') {
         return;
     }
-    if trimmed.starts_with('[') && trimmed.ends_with(']') {
+    let code = strip_toml_line_comment(trimmed);
+    if code.starts_with('[') && code.ends_with(']') {
         return;
     }
     let mut in_str = false;
@@ -1101,6 +1137,29 @@ mod tests {
         let kept_cx =
             apply_to_file(ClientKind::Codex, &codex, &entry, &SetupOptions::default()).unwrap();
         assert_eq!(kept_cx.action, SetupAction::SkippedCustom);
+
+        // Following TOML header with trailing `# comment` is NOT swallowed under --force!
+        fs::write(
+            &codex,
+            "[mcp_servers.devcraft]\ncommand = \"D:\\\\Old\\\\devcraft-mcp.exe\"\nargs = [\"--mcp\"]\n\n[mcp_servers.other] # user comment\ncommand = \"keep-me\"\n",
+        )
+        .unwrap();
+        let forced = apply_to_file(
+            ClientKind::Codex,
+            &codex,
+            &entry,
+            &SetupOptions {
+                force: true,
+                ..SetupOptions::default()
+            },
+        )
+        .unwrap();
+        assert_eq!(forced.action, SetupAction::UpdatedPath);
+        let after_force = fs::read_to_string(&codex).unwrap();
+        assert!(
+            after_force.contains("[mcp_servers.other] # user comment\ncommand = \"keep-me\""),
+            "following commented section must survive --force: {after_force:?}"
+        );
 
         let _ = fs::remove_dir_all(&dir);
     }
