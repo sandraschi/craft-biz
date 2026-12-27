@@ -33,6 +33,9 @@ pub struct UiSettings {
     /// False until the rail has applied the first-run collapse: every group
     /// shut except the one that holds the current view.
     pub nav_collapse_ready: bool,
+    /// Let external AI agents connect to this open window over the authenticated
+    /// loopback control channel (off by default).
+    pub allow_agent_control: bool,
 }
 
 impl Default for UiSettings {
@@ -46,6 +49,7 @@ impl Default for UiSettings {
             skin: None,
             nav_collapsed: Vec::new(),
             nav_collapse_ready: false,
+            allow_agent_control: false,
         }
     }
 }

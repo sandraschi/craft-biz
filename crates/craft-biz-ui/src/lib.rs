@@ -20,6 +20,7 @@
 #![deny(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
 pub mod a11y;
+pub mod ai_connect;
 pub mod app;
 pub mod bookend;
 pub mod catalog;

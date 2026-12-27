@@ -15,6 +15,7 @@
 //! Keyboard Shortcuts, Project Files & Docs, Licenses & Notices, About.
 
 use crate::a11y::AutomationId;
+use crate::ai_connect::AiConnectDialog;
 use crate::help::{self, AppInfo, Dialog, Doc, HelpState, HelpTab, ShortcutRow};
 use crate::menu::{self, Item, Menu, Picked};
 use crate::palette::{self, Palette};
@@ -23,6 +24,9 @@ use crate::signals::{SignalAction, SignalsDock};
 use crate::theme::{self, semibold, Tone};
 use crate::widgets;
 use craft_biz::bus::Bus;
+use craft_mcp_connect::bridge::dispatch_control_request;
+use craft_mcp_connect::control::ControlServer;
+use craft_mcp_connect::default_control_dir;
 use egui::{Context, Key, Modifiers, RichText, Ui};
 use serde_json::Value;
 use std::path::{Path, PathBuf};
@@ -385,6 +389,8 @@ pub struct Args {
     pub open_help: Option<HelpTab>,
     /// `--chat`: start with the chat dock open (apps that opted in).
     pub chat: bool,
+    /// `--control PORT`: open the authenticated loopback GUI control channel (0 = ephemeral port).
+    pub control_port: Option<u16>,
 }
 
 /// `--open-help` names: the Help menu ids.
@@ -458,6 +464,13 @@ impl Args {
                 "--smoke" => a.smoke = true,
                 "--chat" => a.chat = true,
                 "--demo" => a.demo = true,
+                "--control" => {
+                    let v = val("--control")?;
+                    a.control_port =
+                        Some(v.parse().map_err(|_| {
+                            "--control takes a port number (0 for auto)".to_string()
+                        })?);
+                }
                 "-h" | "--help" => return Err(HELP.into()),
                 other => return Err(format!("unknown argument {other}\n\n{HELP}")),
             }
@@ -481,6 +494,7 @@ pub const HELP: &str = "Options:
   --zoom F           zoom factor, e.g. 1.25 (Ctrl+wheel changes it live)
   --size WxH         window size, e.g. 1440x900
   --demo             fill an empty database with demo data first
+  --control PORT     open the authenticated loopback AI control channel (0 = auto port)
   --screenshot PATH  render, save one PNG, exit
   --smoke            print the status tool result and exit (no window)
 Keys: Ctrl+K command palette, Ctrl+wheel / Ctrl +/- zoom, Ctrl+0 reset, F5 reload.";
@@ -527,6 +541,11 @@ pub struct Shell<A: SuiteApp> {
     last_sel: Option<egui::text::CCursorRange>,
     pending_edit: Option<(egui::Id, EditOp)>,
     pending: Vec<Picked>,
+    control: Option<ControlServer>,
+    control_port_override: Option<u16>,
+    control_error: Option<String>,
+    control_revision: u64,
+    ai_connect: Option<AiConnectDialog>,
 }
 
 impl<A: SuiteApp> Shell<A> {
@@ -559,6 +578,11 @@ impl<A: SuiteApp> Shell<A> {
             last_sel: None,
             pending_edit: None,
             pending: Vec::new(),
+            control: None,
+            control_port_override: None,
+            control_error: None,
+            control_revision: 0,
+            ai_connect: None,
         };
         if let Err(e) = s.app.reload() {
             s.toasts.err(e.clone());
@@ -621,6 +645,9 @@ impl<A: SuiteApp> Shell<A> {
         }
         if a.chat {
             self.chat.open = true;
+        }
+        if let Some(p) = a.control_port {
+            self.control_port_override = Some(p);
         }
         self
     }
@@ -911,6 +938,11 @@ impl<A: SuiteApp> Shell<A> {
         help.extend([
             Item::sep(),
             Item::action(
+                t("KI-Assistenten verbinden...", "Connect AI Assistants..."),
+                "shell.ai_connect",
+            ),
+            Item::sep(),
+            Item::action(
                 t("Lizenzen und Hinweise...", "Licenses & Notices..."),
                 "shell.licenses",
             ),
@@ -1193,6 +1225,9 @@ impl<A: SuiteApp> Shell<A> {
             "docs" => self.help.open_tab(HelpTab::Docs),
             "licenses" => self.help.open(Dialog::Licenses),
             "about" => self.help.open(Dialog::About),
+            "ai_connect" => {
+                self.ai_connect = Some(AiConnectDialog::open(self.app.id()));
+            }
             "none" => {}
             other => {
                 if let Some(p) = other.strip_prefix("recent:") {
@@ -1297,6 +1332,8 @@ impl<A: SuiteApp> Shell<A> {
         }
         self.dock.refresh(self.app.bus(), self.app.id(), false);
         self.palette.prefill = self.app.prefill();
+        self.sync_control_server(&ctx);
+        self.poll_control_requests();
 
         // Edit menu: remember the text field that had focus, and apply a
         // pending Cut/Copy/Paste/Select All to it before widgets run.
@@ -1782,6 +1819,30 @@ impl<A: SuiteApp> Shell<A> {
                 self.llm = None;
             }
         }
+        if let Some(dlg) = &mut self.ai_connect {
+            let mut open = true;
+            let live_enabled =
+                self.settings.allow_agent_control || self.control_port_override.is_some();
+            let live_port = self.control.as_ref().map(ControlServer::port);
+            let outcome = dlg.show(
+                &ctx,
+                &mut open,
+                live_enabled,
+                live_port,
+                self.control_error.as_deref(),
+            );
+            if let Some(next_on) = outcome.toggle_live_control {
+                self.settings.allow_agent_control = next_on;
+                if !next_on {
+                    self.control_port_override = None;
+                }
+                self.save_settings();
+                self.sync_control_server(&ctx);
+            }
+            if !open {
+                self.ai_connect = None;
+            }
+        }
 
         self.app.chat_panel(ui);
 
@@ -1929,6 +1990,78 @@ impl<A: SuiteApp> Shell<A> {
         self.toasts.show(&ctx);
         if let Some(s) = &mut self.shot {
             s.tick(&ctx);
+        }
+    }
+
+    /// Start or stop the authenticated live GUI control server based on `--control` / preference.
+    fn sync_control_server(&mut self, ctx: &Context) {
+        if self.embedded {
+            return;
+        }
+        let want = self.settings.allow_agent_control || self.control_port_override.is_some();
+        if !want {
+            if let Some(mut srv) = self.control.take() {
+                srv.stop();
+            }
+            self.control_error = None;
+            return;
+        }
+        if self.control.is_some() {
+            return;
+        }
+        let Some(dir) = default_control_dir(self.app.id()) else {
+            self.control_error = Some("cannot resolve local appdata control directory".into());
+            return;
+        };
+        let port = self.control_port_override.unwrap_or(0);
+        let wake_ctx = ctx.clone();
+        match ControlServer::start(self.app.id(), self.app.version(), dir, port, move || {
+            wake_ctx.request_repaint()
+        }) {
+            Ok(srv) => {
+                self.control = Some(srv);
+                self.control_error = None;
+            }
+            Err(e) => {
+                self.control_error = Some(e);
+            }
+        }
+    }
+
+    /// Execute any waiting live-control requests directly on the GUI thread.
+    fn poll_control_requests(&mut self) {
+        let Some(ref srv) = self.control else {
+            return;
+        };
+        let reqs = srv.poll_requests();
+        if reqs.is_empty() {
+            return;
+        }
+        let mut changed = false;
+        for req in reqs {
+            let is_call = req.method == "tools.call";
+            let rev = self.control_revision;
+            let tools = self.app.tools();
+            let mut did_ok = false;
+            dispatch_control_request(
+                req,
+                || tools,
+                |name, args| {
+                    let res = self.app.call(name, args);
+                    if res.is_ok() {
+                        did_ok = true;
+                    }
+                    res
+                },
+                rev,
+            );
+            if is_call && did_ok {
+                self.control_revision = self.control_revision.saturating_add(1);
+                changed = true;
+            }
+        }
+        if changed {
+            let _ = self.app.reload();
         }
     }
 
