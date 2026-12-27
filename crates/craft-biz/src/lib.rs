@@ -18,6 +18,7 @@ pub mod founding;
 pub mod holidays;
 pub mod i18n;
 pub mod mcp;
+pub mod mcp_setup;
 pub mod money;
 
 pub use money::Money;
