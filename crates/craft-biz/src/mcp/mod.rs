@@ -687,17 +687,14 @@ impl<H: ToolHost> Server<H> {
                                 .into_mcp_result(),
                         );
                     };
-                    let target = normalize_tool_name(target_raw);
-                    if !all_tools
-                        .iter()
-                        .any(|t| t["name"].as_str() == Some(target.as_str()))
-                    {
+                    let Some(def) = find_tool_def(&all_tools, target_raw) else {
                         return ok_response(
                             id,
-                            ToolOutput::error_text(format!("unknown command `{target}`"))
+                            ToolOutput::error_text(format!("unknown command `{target_raw}`"))
                                 .into_mcp_result(),
                         );
-                    }
+                    };
+                    let canonical = def["name"].as_str().unwrap_or(target_raw).to_string();
                     let target_params = match meta_args.get("params") {
                         None | Some(Value::Null) => json!({}),
                         Some(v) => v.clone(),
@@ -705,7 +702,7 @@ impl<H: ToolHost> Server<H> {
                     return self.dispatch_host_tool(
                         id,
                         &all_tools,
-                        &target,
+                        &canonical,
                         &target_params,
                         ParamCheck::Strict,
                     );
@@ -731,20 +728,27 @@ impl<H: ToolHost> Server<H> {
             }
         }
 
-        self.dispatch_host_tool(id, &all_tools, &name, &raw_args, self.options.param_check)
+        self.dispatch_host_tool(
+            id,
+            &all_tools,
+            raw_name,
+            &raw_args,
+            self.options.param_check,
+        )
     }
 
     fn dispatch_host_tool(
         &mut self,
         id: Value,
         all_tools: &[Value],
-        name: &str,
+        raw_name: &str,
         raw_args: &Value,
         check_mode: ParamCheck,
     ) -> Value {
-        let Some(def) = all_tools.iter().find(|t| t["name"].as_str() == Some(name)) else {
-            return error_response(id, -32602, &format!("unknown tool {name}"));
+        let Some(def) = find_tool_def(all_tools, raw_name) else {
+            return error_response(id, -32602, &format!("unknown tool {raw_name}"));
         };
+        let canonical = def["name"].as_str().unwrap_or(raw_name);
         let coerced = match schema::coerce_quoted_booleans(&def["inputSchema"], raw_args) {
             Ok(v) => v,
             Err(e) => return ok_response(id, ToolOutput::error_text(e).into_mcp_result()),
@@ -765,10 +769,10 @@ impl<H: ToolHost> Server<H> {
                 warnings = schema::validate_tool_args(def, &coerced);
             }
         }
-        if let Err(e) = self.host.pre_call_check(name, &coerced) {
+        if let Err(e) = self.host.pre_call_check(canonical, &coerced) {
             return ok_response(id, ToolOutput::error_text(e).into_mcp_result());
         }
-        let mut output = self.host.call_rich(name, &coerced, &self.options);
+        let mut output = self.host.call_rich(canonical, &coerced, &self.options);
         if !warnings.is_empty() {
             output.content.push(json!({
                 "type": "text",
@@ -1074,6 +1078,25 @@ pub fn docs_in_sync(committed: &str, generated: &str) -> bool {
 /// `buch.entry_book` -> `buch_entry_book`.
 pub fn normalize_tool_name(name: &str) -> String {
     name.replace('.', "_")
+}
+
+/// Locate a tool descriptor by exact name first, then by normalized alias
+/// (`.` -> `_`) so both underscore-canonical back-office crafts and
+/// dot-canonical crafts (e.g. `giscraft` `layer.list`) dispatch cleanly.
+pub(crate) fn find_tool_def<'a>(all_tools: &'a [Value], raw_name: &str) -> Option<&'a Value> {
+    let trimmed = raw_name.trim();
+    if let Some(exact) = all_tools
+        .iter()
+        .find(|t| t["name"].as_str() == Some(trimmed))
+    {
+        return Some(exact);
+    }
+    let norm = normalize_tool_name(trimmed);
+    all_tools.iter().find(|t| {
+        t["name"]
+            .as_str()
+            .is_some_and(|n| n == norm || normalize_tool_name(n) == norm)
+    })
 }
 
 fn error_response(id: Value, code: i64, message: &str) -> Value {
@@ -1429,5 +1452,85 @@ mod tests {
             r#"{"jsonrpc":"2.0","method":"notifications/cancelled","params":{"requestId":1}}"#
         )
         .is_none());
+    }
+
+    #[test]
+    fn dot_canonical_tool_names_dispatch_describe_call_and_batch() {
+        struct DotHost;
+        impl ToolHost for DotHost {
+            fn server_name(&self) -> &str {
+                "dot-test"
+            }
+            fn server_version(&self) -> &str {
+                "0.1.0"
+            }
+            fn tools(&self) -> Vec<Value> {
+                vec![tool_with_effect(
+                    "layer.list",
+                    "List Layers",
+                    "List map layers",
+                    json!({ "type": "object", "properties": { "all": { "type": "boolean" } } }),
+                    ToolEffect::ReadOnly,
+                )]
+            }
+            fn call(&mut self, name: &str, args: &Value) -> Result<Value, String> {
+                if name == "layer.list" {
+                    Ok(json!({ "called": name, "all": args["all"] }))
+                } else {
+                    Err(format!("unexpected name {name}"))
+                }
+            }
+        }
+
+        let mut srv = Server::new(DotHost, ServerOptions::default());
+        // Direct dot call
+        let direct = srv
+            .handle_line(
+                r#"{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"layer.list","arguments":{"all":true}}}"#,
+            )
+            .unwrap();
+        assert_eq!(direct["result"]["isError"], false);
+        assert!(direct["result"]["content"][0]["text"]
+            .as_str()
+            .unwrap()
+            .contains("layer.list"));
+
+        // Underscore alias resolves to canonical `layer.list`
+        let alias = srv
+            .handle_line(
+                r#"{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"layer_list","arguments":{}}}"#,
+            )
+            .unwrap();
+        assert_eq!(alias["result"]["isError"], false);
+        assert!(alias["result"]["content"][0]["text"]
+            .as_str()
+            .unwrap()
+            .contains("layer.list"));
+
+        // describe_command, call_command, and batch all work with dot-canonical tools
+        let desc = srv
+            .handle_line(
+                r#"{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"describe_command","arguments":{"id":"layer.list"}}}"#,
+            )
+            .unwrap();
+        assert_eq!(desc["result"]["isError"], false);
+        assert!(desc["result"]["content"][0]["text"]
+            .as_str()
+            .unwrap()
+            .contains("layer.list"));
+
+        let cc = srv
+            .handle_line(
+                r#"{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"call_command","arguments":{"id":"layer.list","params":{"all":false}}}}"#,
+            )
+            .unwrap();
+        assert_eq!(cc["result"]["isError"], false);
+
+        let batch = srv
+            .handle_line(
+                r#"{"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"batch","arguments":{"commands":[{"command":"layer.list","params":{"all":true}}],"dry_run":true}}}"#,
+            )
+            .unwrap();
+        assert_eq!(batch["result"]["isError"], false);
     }
 }

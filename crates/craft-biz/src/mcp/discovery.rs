@@ -193,15 +193,12 @@ pub fn run_describe(all_tools: &[Value], args: &Value) -> Result<Value, String> 
         .get("id")
         .and_then(Value::as_str)
         .ok_or_else(|| "describe_command requires string `id`".to_string())?;
-    let id = crate::mcp::normalize_tool_name(raw_id);
     let include_schemas = args
         .get("schemas")
         .and_then(Value::as_bool)
         .unwrap_or(false);
-    let def = all_tools
-        .iter()
-        .find(|t| t["name"].as_str() == Some(id.as_str()))
-        .ok_or_else(|| format!("unknown command `{id}`"))?;
+    let def = crate::mcp::find_tool_def(all_tools, raw_id)
+        .ok_or_else(|| format!("unknown command `{raw_id}`"))?;
 
     let mut out = json!({
         "id": def["name"],

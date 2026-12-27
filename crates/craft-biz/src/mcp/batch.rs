@@ -4,7 +4,7 @@
 
 use crate::mcp::discovery::is_meta_tool;
 use crate::mcp::schema::{coerce_quoted_booleans, validate_tool_args};
-use crate::mcp::{normalize_tool_name, ToolHost};
+use crate::mcp::{find_tool_def, normalize_tool_name, ToolHost};
 use serde_json::{json, Value};
 use std::time::Instant;
 
@@ -107,24 +107,22 @@ pub fn run_batch<H: ToolHost>(
                 progress_out,
             );
         };
-        let cmd = normalize_tool_name(raw_cmd);
-        if is_meta_tool(&cmd) {
+        let norm = normalize_tool_name(raw_cmd);
+        if is_meta_tool(&norm) {
             return (
-                json!({ "error": format!("batch step {idx}: `{cmd}` cannot be nested inside a batch") }),
+                json!({ "error": format!("batch step {idx}: `{norm}` cannot be nested inside a batch") }),
                 true,
                 progress_out,
             );
         }
-        let Some(def) = all_tools
-            .iter()
-            .find(|t| t["name"].as_str() == Some(cmd.as_str()))
-        else {
+        let Some(def) = find_tool_def(all_tools, raw_cmd) else {
             return (
-                json!({ "error": format!("batch step {idx}: unknown command `{cmd}`") }),
+                json!({ "error": format!("batch step {idx}: unknown command `{raw_cmd}`") }),
                 true,
                 progress_out,
             );
         };
+        let cmd = def["name"].as_str().unwrap_or(raw_cmd).to_string();
         let raw_params = match step.get("params") {
             None | Some(Value::Null) => json!({}),
             Some(v) => v.clone(),

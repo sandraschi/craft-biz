@@ -38,6 +38,9 @@ const SESSION_IDLE_TTL: Duration = Duration::from_secs(24 * 60 * 60);
 const IO_TIMEOUT: Duration = Duration::from_secs(30);
 const HEADER_DEADLINE: Duration = Duration::from_secs(15);
 const BODY_DEADLINE: Duration = Duration::from_secs(30);
+/// 8 MiB worker thread stack prevents Windows 1 MiB default-stack overflows
+/// on large debug-build MCP dispatchers (e.g. makercraft-mcp).
+const HTTP_THREAD_STACK_BYTES: usize = 8 * 1024 * 1024;
 
 /// Configuration for [`spawn_http`].
 #[derive(Debug, Clone)]
@@ -197,36 +200,46 @@ pub fn spawn_http<H: ToolHost + Send + 'static>(
     let stop_loop = Arc::clone(&stop);
     let active_conns = Arc::new(AtomicUsize::new(0));
 
-    let join = std::thread::spawn(move || {
-        for incoming in listener.incoming() {
-            if stop_loop.load(Ordering::SeqCst) {
-                break;
+    let join = std::thread::Builder::new()
+        .name("craft-mcp-http-accept".into())
+        .stack_size(HTTP_THREAD_STACK_BYTES)
+        .spawn(move || {
+            for incoming in listener.incoming() {
+                if stop_loop.load(Ordering::SeqCst) {
+                    break;
+                }
+                let Ok(mut stream) = incoming else {
+                    continue;
+                };
+                if active_conns.fetch_add(1, Ordering::SeqCst) >= MAX_HTTP_CONNS {
+                    active_conns.fetch_sub(1, Ordering::SeqCst);
+                    let _ = write_response(
+                        &mut stream,
+                        503,
+                        "Service Unavailable",
+                        &[],
+                        "application/json",
+                        b"{\"error\":\"too many concurrent HTTP connections\"}",
+                    );
+                    continue;
+                }
+                let guard = ConnGuard {
+                    counter: Arc::clone(&active_conns),
+                };
+                let st = Arc::clone(&state);
+                let spawn_res = std::thread::Builder::new()
+                    .name("craft-mcp-http-worker".into())
+                    .stack_size(HTTP_THREAD_STACK_BYTES)
+                    .spawn(move || {
+                        let _guard = guard;
+                        handle_connection(stream, st);
+                    });
+                if spawn_res.is_err() {
+                    // guard already dropped above if moved, or dropped on error
+                }
             }
-            let Ok(mut stream) = incoming else {
-                continue;
-            };
-            if active_conns.fetch_add(1, Ordering::SeqCst) >= MAX_HTTP_CONNS {
-                active_conns.fetch_sub(1, Ordering::SeqCst);
-                let _ = write_response(
-                    &mut stream,
-                    503,
-                    "Service Unavailable",
-                    &[],
-                    "application/json",
-                    b"{\"error\":\"too many concurrent HTTP connections\"}",
-                );
-                continue;
-            }
-            let guard = ConnGuard {
-                counter: Arc::clone(&active_conns),
-            };
-            let st = Arc::clone(&state);
-            std::thread::spawn(move || {
-                let _guard = guard;
-                handle_connection(stream, st);
-            });
-        }
-    });
+        })
+        .map_err(|e| format!("spawn HTTP accept thread: {e}"))?;
 
     Ok(RunningHttp {
         addr: local_addr,
