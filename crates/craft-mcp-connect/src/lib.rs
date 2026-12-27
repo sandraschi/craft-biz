@@ -17,7 +17,7 @@ pub mod bridge;
 pub mod control;
 pub mod http;
 
-use std::net::{IpAddr, SocketAddr, ToSocketAddrs};
+use std::net::{SocketAddr, ToSocketAddrs};
 use std::path::PathBuf;
 
 /// Generate `byte_len` OS-entropy random bytes encoded as lowercase hex.
@@ -75,28 +75,65 @@ pub fn parse_loopback_addr(raw: &str) -> Result<SocketAddr, String> {
     Ok(resolved)
 }
 
-/// True if an HTTP `Host` or `Origin` header value names a loopback host.
-pub fn is_loopback_host_header(raw: &str) -> bool {
+/// Strict check that an HTTP `Host` header value names a loopback host
+/// (`localhost`, `127.x.x.x`, or `[::1]`) with an optional valid `:PORT` and no
+/// scheme, path, userinfo (`@`), or trailing characters.
+pub fn is_loopback_host(raw: &str) -> bool {
     let trimmed = raw.trim();
-    if trimmed.is_empty() {
+    if trimmed.is_empty()
+        || trimmed.bytes().any(|b| {
+            b.is_ascii_whitespace() || matches!(b, b'/' | b'\\' | b'@' | b'?' | b'#' | b'<' | b'>')
+        })
+    {
         return false;
     }
-    // Strip scheme for Origin headers (`http://127.0.0.1:8765`).
-    let without_scheme = trimmed
-        .split_once("://")
-        .map(|(_, rest)| rest)
-        .unwrap_or(trimmed);
-    // Strip optional path.
-    let authority = without_scheme.split('/').next().unwrap_or("");
-    let host = if let Some(rest) = authority.strip_prefix('[') {
-        rest.split(']').next().unwrap_or("")
+    if let Some(rest) = trimmed.strip_prefix('[') {
+        let Some((ip_str, after)) = rest.split_once(']') else {
+            return false;
+        };
+        if let Some(port_str) = after.strip_prefix(':') {
+            if port_str.is_empty() || port_str.parse::<u16>().is_err() {
+                return false;
+            }
+        } else if !after.is_empty() {
+            return false;
+        }
+        return ip_str
+            .parse::<std::net::Ipv6Addr>()
+            .is_ok_and(|ip| ip.is_loopback());
+    }
+    let host = if let Some((h, port_str)) = trimmed.split_once(':') {
+        if port_str.is_empty() || port_str.parse::<u16>().is_err() {
+            return false;
+        }
+        h
     } else {
-        authority.split(':').next().unwrap_or("")
+        trimmed
     };
     if host.eq_ignore_ascii_case("localhost") {
         return true;
     }
-    host.parse::<IpAddr>().is_ok_and(|ip| ip.is_loopback())
+    host.parse::<std::net::Ipv4Addr>()
+        .is_ok_and(|ip| ip.is_loopback())
+}
+
+/// Strict check that an HTTP `Origin` header value has an `http://` or `https://`
+/// scheme, a loopback authority (`localhost`, `127.x.x.x`, or `[::1]`, optional
+/// `:PORT`), and no userinfo (`@`), path, query, or fragment.
+pub fn is_loopback_origin(raw: &str) -> bool {
+    let trimmed = raw.trim();
+    let Some((scheme, authority)) = trimmed.split_once("://") else {
+        return false;
+    };
+    if !scheme.eq_ignore_ascii_case("http") && !scheme.eq_ignore_ascii_case("https") {
+        return false;
+    }
+    is_loopback_host(authority)
+}
+
+/// True if `raw` is a valid loopback `Host` header or `Origin` header value.
+pub fn is_loopback_host_header(raw: &str) -> bool {
+    is_loopback_host(raw) || is_loopback_origin(raw)
 }
 
 /// Default per-user control directory for an app (`%LOCALAPPDATA%\<app>\control` on Windows).
@@ -114,4 +151,75 @@ pub fn default_control_dir(app_id: &str) -> Option<PathBuf> {
             .join(app_id)
             .join("control")
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn loopback_host_validation_rejects_smuggling_and_spoofing() {
+        for good in [
+            "localhost",
+            "LOCALHOST:8765",
+            "127.0.0.1",
+            "127.0.0.1:8765",
+            "127.42.0.1:80",
+            "[::1]",
+            "[::1]:8765",
+        ] {
+            assert!(is_loopback_host(good), "expected valid host: {good}");
+        }
+        for bad in [
+            "",
+            "http://localhost",
+            "localhost/foo",
+            "localhost@evil.com",
+            "evil.com",
+            "localhost.evil.com",
+            "0.0.0.0:8765",
+            "[::1]evil.com",
+            "[::1]:99999",
+            "[::1]:",
+            "localhost:",
+            "localhost:abc",
+            "localhost:80:80",
+            "::1",
+            "127.0.0.1:80/mcp",
+            "localhost?x=1",
+            "localhost#frag",
+        ] {
+            assert!(!is_loopback_host(bad), "expected rejected host: {bad}");
+        }
+    }
+
+    #[test]
+    fn loopback_origin_validation_requires_http_scheme_and_clean_authority() {
+        for good in [
+            "http://localhost",
+            "http://localhost:8765",
+            "https://127.0.0.1:8765",
+            "http://[::1]:8765",
+            "HTTPS://LOCALHOST",
+        ] {
+            assert!(is_loopback_origin(good), "expected valid origin: {good}");
+        }
+        for bad in [
+            "",
+            "null",
+            "localhost:8765",
+            "http://localhost@evil.com",
+            "https://localhost.evil.com",
+            "http://[::1]evil.com",
+            "javascript://localhost",
+            "ftp://localhost:21",
+            "http://localhost/path",
+            "http://localhost?a=1",
+            "http://localhost#frag",
+            "http://0.0.0.0:8765",
+            "http://192.168.1.5:8765",
+        ] {
+            assert!(!is_loopback_origin(bad), "expected rejected origin: {bad}");
+        }
+    }
 }

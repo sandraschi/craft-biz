@@ -1836,6 +1836,7 @@ impl<A: SuiteApp> Shell<A> {
                 if !next_on {
                     self.control_port_override = None;
                 }
+                self.control_error = None;
                 self.save_settings();
                 self.sync_control_server(&ctx);
             }
@@ -2006,7 +2007,7 @@ impl<A: SuiteApp> Shell<A> {
             self.control_error = None;
             return;
         }
-        if self.control.is_some() {
+        if self.control.is_some() || self.control_error.is_some() {
             return;
         }
         let Some(dir) = default_control_dir(self.app.id()) else {
@@ -2042,6 +2043,16 @@ impl<A: SuiteApp> Shell<A> {
             let is_call = req.method == "tools.call";
             let rev = self.control_revision;
             let tools = self.app.tools();
+            let called_is_readonly = if is_call {
+                req.params["name"].as_str().is_some_and(|called_name| {
+                    tools
+                        .iter()
+                        .find(|t| t["name"].as_str() == Some(called_name))
+                        .is_some_and(|t| t["annotations"]["readOnlyHint"].as_bool() == Some(true))
+                })
+            } else {
+                true
+            };
             let mut did_ok = false;
             dispatch_control_request(
                 req,
@@ -2055,7 +2066,7 @@ impl<A: SuiteApp> Shell<A> {
                 },
                 rev,
             );
-            if is_call && did_ok {
+            if is_call && did_ok && !called_is_readonly {
                 self.control_revision = self.control_revision.saturating_add(1);
                 changed = true;
             }

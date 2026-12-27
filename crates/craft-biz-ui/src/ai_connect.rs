@@ -3,8 +3,8 @@
 
 use crate::theme::{self, semibold, Tone};
 use craft_biz::mcp_setup::{
-    apply_to_file, discover_clients, manual_snippet, ClientTarget, EntryStatus, ServerEntry,
-    SetupOptions,
+    apply_to_file, discover_clients, manual_snippet, ClientKind, ClientTarget, EntryStatus,
+    ServerEntry, SetupOptions,
 };
 use egui::{Context, RichText, Ui};
 use std::path::PathBuf;
@@ -171,12 +171,38 @@ impl AiConnectDialog {
                         .striped(true)
                         .show(ui, |ui| {
                             for (idx, t) in self.targets.iter().enumerate() {
-                                ui.label(RichText::new(t.label).strong());
+                                let dup_label = self
+                                    .targets
+                                    .iter()
+                                    .filter(|other| other.label == t.label)
+                                    .count()
+                                    > 1;
+                                let display_label = if dup_label {
+                                    let hint = t
+                                        .config_path
+                                        .parent()
+                                        .and_then(|p| p.parent())
+                                        .and_then(|p| p.file_name())
+                                        .and_then(|n| n.to_str())
+                                        .unwrap_or("alt");
+                                    format!("{} ({hint})", t.label)
+                                } else {
+                                    t.label.to_string()
+                                };
+                                ui.label(RichText::new(display_label).strong())
+                                    .on_hover_text(t.config_path.display().to_string());
                                 let (st_text, st_tone) = match t.status {
                                     EntryStatus::Connected => ("Connected", Tone::Ok),
                                     EntryStatus::Custom => ("Custom", Tone::Warn),
                                     EntryStatus::NotConfigured => ("Not configured", Tone::Neutral),
-                                    EntryStatus::Unparseable => ("Invalid JSON", Tone::Danger),
+                                    EntryStatus::Unparseable => (
+                                        if t.client == ClientKind::Codex {
+                                            "Invalid TOML"
+                                        } else {
+                                            "Invalid JSON"
+                                        },
+                                        Tone::Danger,
+                                    ),
                                 };
                                 ui.label(
                                     RichText::new(st_text)

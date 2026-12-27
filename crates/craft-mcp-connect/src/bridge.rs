@@ -9,8 +9,16 @@
 //!   file or explicit token). Stays alive even before the GUI launches and
 //!   reconnects automatically after a GUI restart.
 //! - [`ConnectMode::Headless`]: always executes in-process without probing the GUI.
+//!
+//! Security & correctness invariants:
+//! - [`ToolHost::pre_call_check`] (e.g. path confinement) runs BEFORE any live
+//!   GUI forwarding so `--root` cannot be bypassed by bridging.
+//! - [`ToolHost::is_local_only`] tools (e.g. SEP-1865 dashboards or MCP-only
+//!   helpers) always execute locally in the MCP process even when bridged.
+//! - Application errors (`ControlError::App`) never drop the GUI bridge and
+//!   never double-execute the tool in headless fallback.
 
-use crate::control::{ControlClient, ControlRequest};
+use crate::control::{ControlClient, ControlError, ControlRequest};
 use craft_biz::mcp::{CompletionRef, ServerOptions, ToolHost, ToolOutput};
 use serde_json::{json, Value};
 use std::fs;
@@ -102,16 +110,37 @@ impl<H: ToolHost> LiveBridge<H> {
         }
     }
 
+    fn is_read_only_tool(&self, name: &str) -> bool {
+        self.headless
+            .tools()
+            .iter()
+            .find(|t| t["name"].as_str() == Some(name))
+            .is_some_and(|t| t["annotations"]["readOnlyHint"].as_bool() == Some(true))
+    }
+
     fn call_bridged(&mut self, name: &str, args: &Value) -> Result<Value, String> {
+        // Enforce local policy / confinement BEFORE any live GUI forwarding.
+        self.headless.pre_call_check(name, args)?;
+
+        // MCP-only or SEP-1865 tools always stay on the local host.
+        if self.headless.is_local_only(name) {
+            return self.headless.call(name, args);
+        }
+
         self.try_connect_if_eligible();
         if let Some(ref mut cli) = self.client {
             match cli.request("tools.call", json!({ "name": name, "arguments": args })) {
                 Ok(v) => return Ok(v),
-                Err(e) => {
-                    // Drop dead connection so next call can reconnect after GUI restart.
+                Err(ControlError::App(msg)) => {
+                    // Application-level rejection: keep the live bridge connected and
+                    // NEVER double-execute in headless fallback.
+                    return Err(msg);
+                }
+                Err(ControlError::Transport(msg)) => {
+                    // Dead socket: drop so subsequent calls can reconnect after GUI restart.
                     self.client = None;
                     if matches!(self.mode, ConnectMode::Bridged { .. }) {
-                        return Err(e);
+                        return Err(msg);
                     }
                 }
             }
@@ -123,14 +152,7 @@ impl<H: ToolHost> LiveBridge<H> {
                 addr.port()
             ));
         }
-        // Track whether headless state diverged so Auto stops trying to silently switch mid-edit.
-        let is_ro = self
-            .headless
-            .tools()
-            .iter()
-            .find(|t| t["name"].as_str() == Some(name))
-            .is_some_and(|t| t["annotations"]["readOnlyHint"].as_bool() == Some(true));
-        if !is_ro {
+        if !self.is_read_only_tool(name) {
             self.headless_mutated = true;
         }
         self.headless.call(name, args)
@@ -156,11 +178,22 @@ impl<H: ToolHost> ToolHost for LiveBridge<H> {
     fn core_tool_names(&self) -> Vec<&str> {
         self.headless.core_tool_names()
     }
+    fn pre_call_check(&self, name: &str, args: &Value) -> Result<(), String> {
+        self.headless.pre_call_check(name, args)
+    }
+    fn is_local_only(&self, name: &str) -> bool {
+        self.headless.is_local_only(name)
+    }
     fn call(&mut self, name: &str, args: &Value) -> Result<Value, String> {
         self.call_bridged(name, args)
     }
     fn call_rich(&mut self, name: &str, args: &Value, opts: &ServerOptions) -> ToolOutput {
-        // If bridged to a live GUI, execute remotely; otherwise allow full rich output locally.
+        if let Err(e) = self.headless.pre_call_check(name, args) {
+            return ToolOutput::error_text(e);
+        }
+        if self.headless.is_local_only(name) {
+            return self.headless.call_rich(name, args, opts);
+        }
         self.try_connect_if_eligible();
         if self.client.is_some() || matches!(self.mode, ConnectMode::Bridged { .. }) {
             match self.call_bridged(name, args) {
@@ -168,13 +201,7 @@ impl<H: ToolHost> ToolHost for LiveBridge<H> {
                 Err(e) => ToolOutput::error_text(e),
             }
         } else {
-            let is_ro = self
-                .headless
-                .tools()
-                .iter()
-                .find(|t| t["name"].as_str() == Some(name))
-                .is_some_and(|t| t["annotations"]["readOnlyHint"].as_bool() == Some(true));
-            if !is_ro {
+            if !self.is_read_only_tool(name) {
                 self.headless_mutated = true;
             }
             self.headless.call_rich(name, args, opts)
@@ -192,8 +219,28 @@ impl<H: ToolHost> ToolHost for LiveBridge<H> {
     fn resource_exists(&self, uri: &str) -> bool {
         self.headless.resource_exists(uri)
     }
+    fn is_dynamic_resource(&self, uri: &str) -> bool {
+        self.headless.is_dynamic_resource(uri)
+    }
     fn revision(&self) -> u64 {
         self.headless.revision()
+    }
+    fn revision_mut(&mut self) -> u64 {
+        self.try_connect_if_eligible();
+        if let Some(ref mut cli) = self.client {
+            match cli.request("document.revision", json!({})) {
+                Ok(v) => {
+                    if let Some(rev) = v["revision"].as_u64() {
+                        return rev;
+                    }
+                }
+                Err(ControlError::Transport(_)) => {
+                    self.client = None;
+                }
+                Err(ControlError::App(_)) => {}
+            }
+        }
+        self.headless.revision_mut()
     }
     fn prompts(&self) -> Vec<Value> {
         self.headless.prompts()
@@ -242,12 +289,13 @@ mod tests {
     use super::*;
     use crate::control::ControlServer;
     use craft_biz::mcp::{tool_with_effect, ToolEffect};
-    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
     use std::sync::Arc;
     use std::time::Duration;
 
     struct DemoHost {
         origin: &'static str,
+        headless_calls: Arc<AtomicUsize>,
     }
     impl ToolHost for DemoHost {
         fn server_name(&self) -> &str {
@@ -257,27 +305,67 @@ mod tests {
             "0.1.0"
         }
         fn tools(&self) -> Vec<Value> {
-            vec![tool_with_effect(
-                "demo_where",
-                "Where",
-                "Report execution plane",
-                json!({ "type": "object", "properties": {} }),
-                ToolEffect::ReadOnly,
-            )]
+            vec![
+                tool_with_effect(
+                    "demo_where",
+                    "Where",
+                    "Report execution plane",
+                    json!({ "type": "object", "properties": {} }),
+                    ToolEffect::ReadOnly,
+                ),
+                tool_with_effect(
+                    "demo_fail",
+                    "Fail",
+                    "Always fails on GUI",
+                    json!({ "type": "object", "properties": {} }),
+                    ToolEffect::Edits,
+                ),
+                tool_with_effect(
+                    "demo_dashboard",
+                    "Dashboard",
+                    "SEP-1865 local dashboard",
+                    json!({ "type": "object", "properties": {} }),
+                    ToolEffect::ReadOnly,
+                ),
+            ]
+        }
+        fn pre_call_check(&self, _name: &str, args: &Value) -> Result<(), String> {
+            if args["path"].as_str() == Some("/forbidden") {
+                return Err("path outside --root".into());
+            }
+            Ok(())
+        }
+        fn is_local_only(&self, name: &str) -> bool {
+            name == "demo_dashboard"
         }
         fn call(&mut self, _name: &str, _args: &Value) -> Result<Value, String> {
+            self.headless_calls.fetch_add(1, Ordering::SeqCst);
             Ok(json!({ "origin": self.origin }))
+        }
+        fn call_rich(&mut self, name: &str, _args: &Value, _opts: &ServerOptions) -> ToolOutput {
+            if name == "demo_dashboard" {
+                return ToolOutput {
+                    content: vec![json!({ "type": "text", "text": "local-dashboard-rich" })],
+                    structured_content: Some(json!({ "local_ui": true })),
+                    is_error: false,
+                };
+            }
+            ToolOutput::json_value(&json!({ "origin": self.origin }), false, false)
         }
     }
 
     #[test]
-    fn auto_mode_starts_headless_then_upgrades_to_live_gui() {
+    fn auto_bridge_preserves_confinement_local_only_app_errors_and_revision() {
         let dir = std::env::temp_dir().join(format!("craft-ctrl-auto-{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).unwrap();
 
+        let headless_calls = Arc::new(AtomicUsize::new(0));
         let mut bridge = LiveBridge::new(
-            DemoHost { origin: "headless" },
+            DemoHost {
+                origin: "headless",
+                headless_calls: Arc::clone(&headless_calls),
+            },
             ConnectMode::Auto {
                 control_dir: dir.clone(),
             },
@@ -287,25 +375,35 @@ mod tests {
             bridge.call("demo_where", &json!({})).unwrap()["origin"],
             "headless"
         );
+        assert_eq!(headless_calls.load(Ordering::SeqCst), 1);
 
         // Now GUI starts with ControlServer
         let woken = Arc::new(AtomicBool::new(false));
         let woken_ref = Arc::clone(&woken);
+        let gui_calls = Arc::new(AtomicUsize::new(0));
+        let gui_calls_ref = Arc::clone(&gui_calls);
         let srv = ControlServer::start("demo-craft", "0.1.0", dir.clone(), 0, move || {
             woken_ref.store(true, Ordering::SeqCst);
         })
         .unwrap();
 
-        // Spawn a mock GUI loop draining ControlServer
         let done = Arc::new(AtomicBool::new(false));
         let done_loop = Arc::clone(&done);
         let gui_thread = std::thread::spawn(move || {
             while !done_loop.load(Ordering::SeqCst) {
                 for req in srv.poll_requests() {
+                    let gc = Arc::clone(&gui_calls_ref);
                     dispatch_control_request(
                         req,
                         Vec::new,
-                        |_name, _args| Ok(json!({ "origin": "live-gui" })),
+                        move |name, _args| {
+                            gc.fetch_add(1, Ordering::SeqCst);
+                            if name == "demo_fail" {
+                                Err("validation rejected in GUI".into())
+                            } else {
+                                Ok(json!({ "origin": "live-gui" }))
+                            }
+                        },
                         42,
                     );
                 }
@@ -314,10 +412,35 @@ mod tests {
             drop(srv);
         });
 
-        // Next call auto-upgrades to the live GUI!
+        // 1. Auto-upgrades to live GUI
         let res = bridge.call("demo_where", &json!({})).unwrap();
         assert_eq!(res["origin"], "live-gui");
         assert!(woken.load(Ordering::SeqCst));
+
+        // 2. revision_mut queries live GUI revision (42, not headless 0)
+        assert_eq!(bridge.revision_mut(), 42);
+
+        // 3. pre_call_check blocks BEFORE forwarding to GUI
+        let gui_before = gui_calls.load(Ordering::SeqCst);
+        let err = bridge
+            .call("demo_where", &json!({ "path": "/forbidden" }))
+            .unwrap_err();
+        assert!(err.contains("outside --root"));
+        assert_eq!(gui_calls.load(Ordering::SeqCst), gui_before);
+
+        // 4. App error from GUI does NOT drop bridge and does NOT double-execute headless
+        let headless_before = headless_calls.load(Ordering::SeqCst);
+        let err = bridge.call("demo_fail", &json!({})).unwrap_err();
+        assert_eq!(err, "validation rejected in GUI");
+        assert_eq!(headless_calls.load(Ordering::SeqCst), headless_before);
+        assert_eq!(bridge.active_plane(), "app");
+
+        // 5. Local-only SEP-1865 dashboard still runs locally via call_rich while bridged!
+        let gui_before_dash = gui_calls.load(Ordering::SeqCst);
+        let dash = bridge.call_rich("demo_dashboard", &json!({}), &ServerOptions::default());
+        assert!(!dash.is_error);
+        assert_eq!(dash.content[0]["text"], "local-dashboard-rich");
+        assert_eq!(gui_calls.load(Ordering::SeqCst), gui_before_dash);
 
         // Bad token is refused
         let rec = crate::control::read_connection(&dir).unwrap();

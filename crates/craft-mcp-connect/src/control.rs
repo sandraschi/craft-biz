@@ -2,24 +2,29 @@
 //!
 //! Protocol contract:
 //! - Loopback only (`127.0.0.1:PORT`, or `127.0.0.1:0` ephemeral).
-//! - Per-launch 32-byte OS-entropy token written to `port-<PORT>.token` inside
-//!   the app's control directory, plus `connection.json` (`port`, `pid`,
-//!   `token_file`, `app`, `version`) for zero-flag auto-discovery.
+//! - Per-launch 32-byte OS-entropy token written atomically (mode `0o600` on Unix)
+//!   to `port-<PORT>.token` inside the app's control directory, plus atomic
+//!   `connection.json` (`port`, `pid`, `token_file`, `app`, `version`) for
+//!   zero-flag auto-discovery.
+//! - Discovery strictly confines `token_file` inside `control_dir` (refuses
+//!   path traversal and symlinks).
 //! - Every client MUST send `{"auth":"<token>"}` as line 1 within 5 seconds;
 //!   non-JSON (HTTP smuggling) or bad tokens close the socket immediately.
-//! - Max 16 simultaneous connections, 4 MiB line cap.
+//! - Max 16 simultaneous connections (RAII guarded), 4 MiB line cap, graceful
+//!   shutdown of idle handler threads on `stop()`.
 //! - Side-channel methods (`control.ping`, `control.capabilities`, `control.running`)
-//!   answer immediately off the GUI thread; tool/resource/revision requests are
-//!   delivered over an `mpsc` queue with a `wake()` callback so the GUI executes
-//!   them cleanly on its own frame loop.
+//!   answer immediately off the GUI thread; tool/revision requests are delivered
+//!   over an `mpsc` queue with a `wake()` callback so the GUI executes them
+//!   cleanly on its own frame loop.
 
 use crate::{ct_eq, random_hex};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
-use std::fs;
-use std::io::{BufRead, BufReader, Read, Write};
+use std::fmt;
+use std::fs::{self, OpenOptions};
+use std::io::{BufRead, BufReader, ErrorKind, Read, Write};
 use std::net::{SocketAddr, TcpListener, TcpStream};
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Arc, Mutex, PoisonError};
@@ -29,7 +34,37 @@ pub const MAX_CONNS: usize = 16;
 pub const MAX_LINE_BYTES: usize = 4 * 1024 * 1024;
 const AUTH_TIMEOUT: Duration = Duration::from_secs(5);
 const REPLY_TIMEOUT: Duration = Duration::from_secs(60);
+const CLIENT_READ_TIMEOUT: Duration = Duration::from_secs(65);
+const IDLE_POLL_TIMEOUT: Duration = Duration::from_secs(1);
 pub const CONNECTION_FILE: &str = "connection.json";
+
+/// Typed error returned by [`ControlClient::request`], separating transport
+/// disconnects from application-level tool failures returned by the live GUI.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ControlError {
+    /// Socket I/O error, EOF, timeout, or invalid framing (connection is dead).
+    Transport(String),
+    /// The live GUI executed/rejected the call cleanly (connection stays healthy).
+    App(String),
+}
+
+impl ControlError {
+    pub fn into_string(self) -> String {
+        match self {
+            Self::Transport(s) | Self::App(s) => s,
+        }
+    }
+}
+
+impl fmt::Display for ControlError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Transport(s) | Self::App(s) => f.write_str(s),
+        }
+    }
+}
+
+impl std::error::Error for ControlError {}
 
 /// Discovery record written while a GUI app is listening for AI agents.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -64,6 +99,16 @@ struct InFlight {
     id: Value,
     method: String,
     started_ms: u64,
+}
+
+struct LiveConnGuard {
+    counter: Arc<AtomicUsize>,
+}
+
+impl Drop for LiveConnGuard {
+    fn drop(&mut self) {
+        self.counter.fetch_sub(1, Ordering::SeqCst);
+    }
 }
 
 /// Live GUI control server handle; stops listening and cleans up its discovery
@@ -106,7 +151,7 @@ impl ControlServer {
 
         let token = random_hex(32)?;
         let token_file = control_dir.join(format!("port-{}.token", local_addr.port()));
-        write_token_file(&token_file, &token)?;
+        write_private_atomic(&token_file, token.as_bytes())?;
 
         let record = ConnectionRecord {
             app: app_id.clone(),
@@ -117,8 +162,7 @@ impl ControlServer {
         };
         let conn_path = control_dir.join(CONNECTION_FILE);
         let rec_bytes = serde_json::to_string_pretty(&record).map_err(|e| e.to_string())? + "\n";
-        fs::write(&conn_path, rec_bytes)
-            .map_err(|e| format!("write {}: {e}", conn_path.display()))?;
+        write_private_atomic(&conn_path, rec_bytes.as_bytes())?;
 
         let (tx, rx) = mpsc::channel::<ControlRequest>();
         let stop = Arc::new(AtomicBool::new(false));
@@ -146,14 +190,18 @@ impl ControlServer {
                     );
                     continue;
                 }
+                let guard = LiveConnGuard {
+                    counter: Arc::clone(&live_conns),
+                };
                 let conn_id = next_conn_id.fetch_add(1, Ordering::SeqCst);
-                let live_ref = Arc::clone(&live_conns);
                 let tx_ref = tx.clone();
                 let wake_ref = Arc::clone(&wake);
                 let token_ref = token.clone();
                 let meta_ref = Arc::clone(&app_meta);
                 let flight_ref = Arc::clone(&in_flight);
+                let stop_conn = Arc::clone(&stop_loop);
                 std::thread::spawn(move || {
+                    let _guard = guard;
                     handle_control_conn(
                         stream,
                         conn_id,
@@ -163,8 +211,8 @@ impl ControlServer {
                         &tx_ref,
                         wake_ref.as_ref(),
                         &flight_ref,
+                        &stop_conn,
                     );
-                    live_ref.fetch_sub(1, Ordering::SeqCst);
                 });
             }
         });
@@ -224,6 +272,7 @@ fn handle_control_conn(
     tx: &Sender<ControlRequest>,
     wake: &(dyn Fn() + Send + Sync),
     in_flight: &Mutex<Vec<InFlightEntry>>,
+    stop: &AtomicBool,
 ) {
     let _ = stream.set_read_timeout(Some(AUTH_TIMEOUT));
     let _ = stream.set_write_timeout(Some(Duration::from_secs(10)));
@@ -239,7 +288,7 @@ fn handle_control_conn(
         .take(2048)
         .read_line(&mut auth_line)
         .unwrap_or(0);
-    if n == 0 {
+    if n == 0 || !auth_line.ends_with('\n') {
         return;
     }
     let authed = serde_json::from_str::<Value>(auth_line.trim())
@@ -251,33 +300,47 @@ fn handle_control_conn(
         let _ = stream.flush();
         return;
     }
-    if writeln!(
-        stream,
-        "{{\"ok\":true,\"auth\":\"ok\",\"app\":\"{app_id}\",\"version\":\"{app_version}\"}}"
-    )
-    .is_err()
-    {
+    let auth_ok = json!({
+        "ok": true,
+        "auth": "ok",
+        "app": app_id,
+        "version": app_version,
+    });
+    if writeln!(stream, "{auth_ok}").is_err() || stream.flush().is_err() {
         return;
     }
-    let _ = stream.flush();
-    // Clear short auth timeout for persistent control session.
-    let _ = stream.set_read_timeout(None);
+    // Use periodic read timeout so server stop() tears down idle sessions cleanly.
+    let _ = stream.set_read_timeout(Some(IDLE_POLL_TIMEOUT));
 
+    let mut line = String::new();
     loop {
-        let mut line = String::new();
-        let read_res = reader
-            .by_ref()
-            .take(MAX_LINE_BYTES as u64 + 1)
-            .read_line(&mut line);
-        match read_res {
-            Ok(0) | Err(_) => break,
-            Ok(_) => {}
+        if stop.load(Ordering::SeqCst) {
+            break;
         }
-        if line.len() > MAX_LINE_BYTES {
+        let budget = (MAX_LINE_BYTES + 1).saturating_sub(line.len()) as u64;
+        if budget == 0 {
             let _ = writeln!(stream, "{{\"ok\":false,\"error\":\"line exceeds 4 MiB\"}}");
             break;
         }
-        let trimmed = line.trim();
+        match reader.by_ref().take(budget).read_line(&mut line) {
+            Ok(0) => break,
+            Ok(_) => {
+                if line.len() > MAX_LINE_BYTES {
+                    let _ = writeln!(stream, "{{\"ok\":false,\"error\":\"line exceeds 4 MiB\"}}");
+                    break;
+                }
+                if !line.ends_with('\n') {
+                    continue;
+                }
+            }
+            Err(e) if matches!(e.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut) => {
+                continue;
+            }
+            Err(_) => break,
+        }
+
+        let current = std::mem::take(&mut line);
+        let trimmed = current.trim();
         if trimmed.is_empty() {
             continue;
         }
@@ -303,7 +366,7 @@ fn handle_control_conn(
                 "version": app_version,
                 "protocol": 1,
                 "tools": true,
-                "resources": true,
+                "resources": false,
                 "revision": true,
                 "running": true
             })),
@@ -368,14 +431,59 @@ fn handle_control_conn(
     }
 }
 
-fn write_token_file(path: &Path, token: &str) -> Result<(), String> {
-    fs::write(path, token).map_err(|e| format!("write token {}: {e}", path.display()))?;
+fn write_private_atomic(path: &Path, bytes: &[u8]) -> Result<(), String> {
+    let parent = path.parent().unwrap_or_else(|| Path::new("."));
+    let stem = path
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or("control");
+    let suffix = random_hex(6).unwrap_or_else(|_| "tmp".into());
+    let tmp = parent.join(format!(".{stem}.{}.{suffix}.tmp", std::process::id()));
+
+    let mut opts = OpenOptions::new();
+    opts.write(true).create_new(true);
     #[cfg(unix)]
     {
-        use std::os::unix::fs::PermissionsExt;
-        let _ = fs::set_permissions(path, fs::Permissions::from_mode(0o600));
+        use std::os::unix::fs::OpenOptionsExt;
+        opts.mode(0o600);
+    }
+    let write_res = (|| -> std::io::Result<()> {
+        let mut f = opts.open(&tmp)?;
+        f.write_all(bytes)?;
+        f.flush()?;
+        Ok(())
+    })();
+    if let Err(e) = write_res {
+        let _ = fs::remove_file(&tmp);
+        return Err(format!("write {}: {e}", path.display()));
+    }
+
+    if fs::rename(&tmp, path).is_err() {
+        let _ = fs::remove_file(path);
+        if let Err(e) = fs::rename(&tmp, path) {
+            let _ = fs::remove_file(&tmp);
+            return Err(format!("replace {}: {e}", path.display()));
+        }
     }
     Ok(())
+}
+
+/// Validate that a `token_file` path from `connection.json` is a regular
+/// (non-symlink) direct child of `control_dir` with no traversal segments.
+fn safe_token_path(control_dir: &Path, candidate: &Path) -> Option<PathBuf> {
+    if candidate.components().any(|c| c == Component::ParentDir) {
+        return None;
+    }
+    let meta = fs::symlink_metadata(candidate).ok()?;
+    if meta.file_type().is_symlink() || !meta.is_file() {
+        return None;
+    }
+    let canon_dir = fs::canonicalize(control_dir).ok()?;
+    let canon_tok = fs::canonicalize(candidate).ok()?;
+    if canon_tok.parent() != Some(canon_dir.as_path()) {
+        return None;
+    }
+    Some(canon_tok)
 }
 
 /// Read the active `connection.json` in `control_dir`, if present and valid.
@@ -389,7 +497,7 @@ pub fn probe(addr: SocketAddr) -> bool {
     TcpStream::connect_timeout(&addr, Duration::from_millis(200)).is_ok()
 }
 
-/// Remove `connection.json` (and its token file) if nothing is listening on its port.
+/// Remove `connection.json` (and its confined token file) if nothing is listening on its port.
 pub fn remove_stale_connection(control_dir: &Path) {
     let Some(rec) = read_connection(control_dir) else {
         return;
@@ -397,7 +505,9 @@ pub fn remove_stale_connection(control_dir: &Path) {
     let addr = SocketAddr::from(([127, 0, 0, 1], rec.port));
     if !probe(addr) {
         let _ = fs::remove_file(control_dir.join(CONNECTION_FILE));
-        let _ = fs::remove_file(&rec.token_file);
+        if let Some(tok_path) = safe_token_path(control_dir, &rec.token_file) {
+            let _ = fs::remove_file(tok_path);
+        }
     }
 }
 
@@ -424,7 +534,7 @@ impl ControlClient {
     pub fn connect(addr: SocketAddr, token: &str) -> Result<Self, String> {
         let mut stream = TcpStream::connect_timeout(&addr, Duration::from_millis(400))
             .map_err(|e| format!("cannot reach GUI control channel at {addr}: {e}"))?;
-        let _ = stream.set_read_timeout(Some(REPLY_TIMEOUT));
+        let _ = stream.set_read_timeout(Some(CLIENT_READ_TIMEOUT));
         let _ = stream.set_write_timeout(Some(Duration::from_secs(10)));
         let read_half = stream
             .try_clone()
@@ -436,9 +546,14 @@ impl ControlClient {
         stream.flush().map_err(|e| format!("flush auth: {e}"))?;
 
         let mut line = String::new();
-        reader
+        let n = reader
+            .by_ref()
+            .take(4096)
             .read_line(&mut line)
             .map_err(|e| format!("read auth reply: {e}"))?;
+        if n == 0 || !line.ends_with('\n') {
+            return Err(format!("truncated or oversized auth reply from {addr}"));
+        }
         let reply: Value = serde_json::from_str(line.trim())
             .map_err(|e| format!("invalid auth reply from {addr}: {e}"))?;
         if reply["ok"].as_bool() != Some(true) {
@@ -455,43 +570,106 @@ impl ControlClient {
         })
     }
 
-    /// Connect using `connection.json` + its token file in `control_dir`.
+    /// Connect using `connection.json` + its confined token file in `control_dir`.
     pub fn discover(control_dir: &Path) -> Result<Self, String> {
         let rec = read_connection(control_dir)
             .ok_or_else(|| format!("no live GUI connection file in {}", control_dir.display()))?;
-        let token = fs::read_to_string(&rec.token_file)
-            .map_err(|e| format!("read control token {}: {e}", rec.token_file.display()))?;
+        let tok_path = safe_token_path(control_dir, &rec.token_file).ok_or_else(|| {
+            format!(
+                "refused unsafe control token path outside {}",
+                control_dir.display()
+            )
+        })?;
+        let token = fs::read_to_string(&tok_path)
+            .map_err(|e| format!("read control token {}: {e}", tok_path.display()))?;
         let addr = SocketAddr::from(([127, 0, 0, 1], rec.port));
         Self::connect(addr, token.trim())
     }
 
     /// Send one control method call and return its `result` JSON.
-    pub fn request(&mut self, method: &str, params: Value) -> Result<Value, String> {
+    pub fn request(&mut self, method: &str, params: Value) -> Result<Value, ControlError> {
         let id = self.next_id;
         self.next_id += 1;
         let msg = json!({ "id": id, "method": method, "params": params }).to_string();
-        writeln!(self.writer, "{msg}").map_err(|e| format!("write {method}: {e}"))?;
+        writeln!(self.writer, "{msg}")
+            .map_err(|e| ControlError::Transport(format!("write {method}: {e}")))?;
         self.writer
             .flush()
-            .map_err(|e| format!("flush {method}: {e}"))?;
+            .map_err(|e| ControlError::Transport(format!("flush {method}: {e}")))?;
 
         let mut line = String::new();
         let n = self
             .reader
+            .by_ref()
+            .take((MAX_LINE_BYTES as u64) + 1)
             .read_line(&mut line)
-            .map_err(|e| format!("GUI did not answer `{method}` (may have closed): {e}"))?;
+            .map_err(|e| {
+                ControlError::Transport(format!(
+                    "GUI did not answer `{method}` (may have closed): {e}"
+                ))
+            })?;
         if n == 0 {
-            return Err(format!("GUI closed connection during `{method}`"));
+            return Err(ControlError::Transport(format!(
+                "GUI closed connection during `{method}`"
+            )));
         }
-        let reply: Value = serde_json::from_str(line.trim())
-            .map_err(|e| format!("invalid JSON reply for `{method}`: {e}"))?;
+        if line.len() > MAX_LINE_BYTES || !line.ends_with('\n') {
+            return Err(ControlError::Transport(format!(
+                "oversized or truncated control reply for `{method}`"
+            )));
+        }
+        let reply: Value = serde_json::from_str(line.trim()).map_err(|e| {
+            ControlError::Transport(format!("invalid JSON reply for `{method}`: {e}"))
+        })?;
         if reply["ok"].as_bool() == Some(true) {
             Ok(reply["result"].clone())
         } else {
-            Err(reply["error"]
-                .as_str()
-                .unwrap_or("control call failed")
-                .to_string())
+            Err(ControlError::App(
+                reply["error"]
+                    .as_str()
+                    .unwrap_or("control call failed")
+                    .to_string(),
+            ))
         }
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn stale_cleanup_and_discover_refuse_external_token_file() {
+        let root = std::env::temp_dir().join(format!("craft-ctrl-safe-{}", std::process::id()));
+        let ctrl_dir = root.join("control");
+        let _ = fs::remove_dir_all(&root);
+        fs::create_dir_all(&ctrl_dir).unwrap();
+
+        let outside = root.join("victim.txt");
+        fs::write(&outside, "secret-victim").unwrap();
+
+        let fake_rec = ConnectionRecord {
+            app: "evil".into(),
+            version: "0.1.0".into(),
+            port: 1, // nothing listening
+            pid: 999_999,
+            token_file: outside.clone(),
+        };
+        fs::write(
+            ctrl_dir.join(CONNECTION_FILE),
+            serde_json::to_string(&fake_rec).unwrap(),
+        )
+        .unwrap();
+
+        // discover refuses token file outside control_dir
+        assert!(ControlClient::discover(&ctrl_dir).is_err());
+
+        // remove_stale_connection removes connection.json but NEVER deletes outside file!
+        remove_stale_connection(&ctrl_dir);
+        assert!(outside.exists());
+        assert!(!ctrl_dir.join(CONNECTION_FILE).exists());
+
+        let _ = fs::remove_dir_all(&root);
     }
 }
