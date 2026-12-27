@@ -855,6 +855,7 @@ dependencies = [
  "craft-ai-ui",
  "craft-biz",
  "craft-i18n",
+ "craft-mcp-connect",
  "dejavu",
  "eframe",
  "egui",
@@ -918,6 +919,17 @@ dependencies = [
  "unicode-bidi",
  "windows-registry",
  "writeable",
+]
+
+[[package]]
+name = "craft-mcp-connect"
+version = "0.3.11"
+dependencies = [
+ "craft-biz",
+ "getrandom 0.4.3",
+ "hex",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]

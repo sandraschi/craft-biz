@@ -1,5 +1,5 @@
 [workspace]
-members = ["crates/craft-biz", "crates/craft-biz-ui", "crates/craft-host", "crates/craft-fonts"]
+members = ["crates/craft-biz", "crates/craft-mcp-connect", "crates/craft-biz-ui", "crates/craft-host", "crates/craft-fonts"]
 resolver = "2"
 
 [workspace.package]

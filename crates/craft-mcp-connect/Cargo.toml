@@ -1,0 +1,18 @@
+[package]
+name = "craft-mcp-connect"
+description = "Loopback Streamable HTTP MCP transport (--http) and authenticated live GUI control bridge (--control / auto-connect) for fleet craft apps."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+
+[dependencies]
+craft-biz = { path = "../craft-biz" }
+serde.workspace = true
+serde_json.workspace = true
+getrandom.workspace = true
+hex.workspace = true
+
+[lints]
+workspace = true
