@@ -188,17 +188,31 @@ pub fn settings_path(db: &Path) -> PathBuf {
         .unwrap_or_else(|| PathBuf::from("ui.json"))
 }
 
-/// One-time setup: fonts, theme, zoom.
+/// One-time setup: fonts, theme, zoom. May run before the first frame: the saved zoom is
+/// applied by the next [`handle_zoom`], because before the window has a size egui would
+/// scale its 10000 point placeholder and lay the first frame out far too big (BUG-149).
 pub fn install(ctx: &Context, s: &UiSettings) {
     theme::install_fonts(ctx);
     apply_look(ctx, s);
-    ctx.set_zoom_factor(s.zoom);
+    ctx.data_mut(|d| d.insert_temp(zoom_pending_id(), true));
     ctx.options_mut(|o| o.zoom_with_keyboard = true);
 }
 
+fn zoom_pending_id() -> egui::Id {
+    egui::Id::unique("craft-biz-ui.zoom-pending")
+}
+
 /// Ctrl+mouse wheel (and pinch) zoom, Ctrl+0 reset. Ctrl+Plus/Minus are handled
-/// by egui itself. Returns the new zoom when it changed this frame.
+/// by egui itself. Returns the new zoom when it changed this frame. The first call after
+/// [`install`] applies the saved zoom.
 pub fn handle_zoom(ctx: &Context, s: &mut UiSettings) -> Option<f32> {
+    if ctx
+        .data_mut(|d| d.remove_temp::<bool>(zoom_pending_id()))
+        .is_some()
+    {
+        ctx.set_zoom_factor(s.zoom);
+        return None;
+    }
     let delta = ctx.input(|i| i.zoom_delta());
     let reset = ctx.input_mut(|i| i.consume_key(Modifiers::COMMAND, Key::Num0));
     let current = ctx.zoom_factor();

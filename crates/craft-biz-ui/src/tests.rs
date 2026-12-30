@@ -198,6 +198,46 @@ fn click_selects_and_keyboard_moves_respect_rules() {
     assert!(h.state().events.contains(&Event::Undo));
 }
 
+/// BUG-149: `install` runs before the window has a size. A zoom set there makes egui
+/// scale its 10000 point placeholder, so the first frame was up to 20000 points wide.
+#[test]
+fn saved_zoom_waits_for_the_window_size() {
+    let ctx = egui::Context::default();
+    let mut s = shell::UiSettings {
+        zoom: shell::ZOOM_MIN,
+        ..Default::default()
+    };
+    shell::install(&ctx, &s);
+    let size = egui::vec2(1280.0, 720.0);
+    let mut widths = Vec::new();
+    for _ in 0..2 {
+        let input = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, size)),
+            ..Default::default()
+        };
+        let mut out = ctx.run_ui(input, |ui| {
+            widths.push(ui.ctx().content_rect().width());
+            assert_eq!(
+                shell::handle_zoom(ui.ctx(), &mut s),
+                None,
+                "nothing to save"
+            );
+        });
+        out.textures_delta.clear();
+    }
+    assert_eq!(
+        widths.first(),
+        Some(&1280.0),
+        "first frame uses the window size"
+    );
+    assert_eq!(
+        ctx.zoom_factor(),
+        shell::ZOOM_MIN,
+        "then the saved zoom applies"
+    );
+    assert_eq!(s.zoom, shell::ZOOM_MIN, "and stays saved");
+}
+
 #[test]
 fn ctrl_wheel_zooms_and_is_clamped() {
     let mut s = shell::UiSettings::default();
