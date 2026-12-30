@@ -2,8 +2,13 @@
 
 ## Unreleased
 
+## 0.3.13 - 2026-12-31
+
 - craft-biz-ui: `shell::install` no longer sets the saved zoom itself; the first `shell::handle_zoom` after it does. Called before the first frame, it made egui lay that frame out at up to 20000 points (BUG-149). Apps on `Shell` need no change; an app that calls `install` without `handle_zoom` keeps 100%.
 - craft-ai-ui pinned at aicraft 02c58fa: the chat, the LLM settings and the VRAM readout no longer open a black console window on Windows for `curl` and `nvidia-smi` (BUG-141).
+
+## 0.3.12 - 2026-12-27
+
 - `craft-biz::mcp` (2026-12-27): modular MCP `2026-07-28`..`2024-11-05` `Server<H>` (100% backwards-compatible with existing `ToolHost` callers) adding `instructions`, `ToolEffect` annotations (`readOnlyHint`/`destructiveHint`/`idempotentHint`/`openWorldHint`), centralized `inputSchema` validation (`--param-check off|warn|strict`, typo hints, quoted-boolean coercion), compact/core tool mode (`find_commands`, `describe_command`, `call_command`), transactional `batch` (preflight validation, `dry_run`, optional host checkpoint rollback, `timings`, `_meta.progressToken` `notifications/progress`), `resources/templates/list`, `resources/subscribe` + revision-driven `notifications/resources/updated` & `list_changed`, `prompts/list` + `prompts/get`, `completion/complete`, bounded line reading, `notifications/cancelled`, opt-in `structuredContent`, and PNG/SEP-1865 rich `ToolOutput`.
 - `craft-biz::confine` (2026-12-27): pre-syscall Windows lexical fence (UNC, `\??\`, `\\.\`, drive-relative, ADS `:`, reserved device names, trailing dot/space, 8.3 short names), post-canonicalize re-check, `roots_required`, and `check_no_hidden`.
 - `craft-biz::mcp_setup` (2026-12-27): atomic MCP client configurator across 11 AI clients (Antigravity, Claude Desktop including MSIX Store paths, Claude Code, Cursor, OpenCode, Codex TOML, Gemini CLI, Windsurf, VS Code, Copilot CLI, Zed) with `.bak` backup, staleness check, `--dry-run`, `--remove`, and custom-entry preservation.
