@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- craft-biz-ui: `SkinState::apply_to_ctx` pins egui to the light or dark side of the skin. Applied only once, a dark skin turned unreadable on a Windows in light mode (BUG-151).
 - `craft-biz::confine`: passes clippy 1.101.0 on Linux and macOS (`needless_bool`), and its test runs when TEMP is an 8.3 short path, as on GitHub's Windows runner. The fence is unchanged: short names are still refused.
 
 ## 0.3.13 - 2026-12-31

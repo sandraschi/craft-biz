@@ -601,6 +601,13 @@ impl SkinState {
             if p.is_light { 50 } else { 72 },
         );
         visuals.selection.stroke = Stroke::new(1.4, p.accent_a);
+        // Pin the side first: `set_visuals` only changes the theme in use, and Windows in the
+        // other mode would swap these colours for egui's own on the next frame.
+        ctx.set_theme(if p.is_light {
+            egui::Theme::Light
+        } else {
+            egui::Theme::Dark
+        });
         ctx.set_visuals(visuals);
     }
 }
@@ -1601,6 +1608,33 @@ mod tests {
 #[cfg(test)]
 mod weak_text_tests {
     use super::*;
+
+    /// Applied once, a skin keeps its colours when Windows is in the other mode.
+    #[test]
+    fn apply_to_ctx_survives_the_other_system_theme() {
+        for id in SkinId::ALL {
+            let ctx = egui::Context::default();
+            let mut st = SkinState {
+                app: String::new(),
+                ..SkinState::default()
+            };
+            st.skin = id;
+            st.apply_to_ctx(&ctx);
+            let p = st.palette();
+            let system_theme = Some(if p.is_light {
+                egui::Theme::Dark
+            } else {
+                egui::Theme::Light
+            });
+            let input = egui::RawInput {
+                system_theme,
+                ..Default::default()
+            };
+            let mut out = ctx.run_ui(input, |_| {});
+            out.textures_delta.clear();
+            assert_eq!(ctx.global_style().visuals.panel_fill, p.canvas, "{id:?}");
+        }
+    }
 
     #[test]
     fn apply_to_ctx_sets_the_skin_weak_text_colour() {
