@@ -145,9 +145,6 @@ impl Confinement {
 }
 
 fn is_symlink_or_reparse(meta: &fs::Metadata) -> bool {
-    if meta.file_type().is_symlink() {
-        return true;
-    }
     #[cfg(windows)]
     {
         use std::os::windows::fs::MetadataExt;
@@ -156,7 +153,7 @@ fn is_symlink_or_reparse(meta: &fs::Metadata) -> bool {
             return true;
         }
     }
-    false
+    meta.file_type().is_symlink()
 }
 
 /// Pre-syscall lexical safety checks protecting against Windows path smuggling.
@@ -288,6 +285,13 @@ mod tests {
         let root = std::env::temp_dir().join(format!("craft-biz-confine-{}", std::process::id()));
         let _ = fs::remove_dir_all(&root);
         fs::create_dir_all(&root).unwrap();
+        // TEMP can be an 8.3 short path (`C:\Users\RUNNER~1\...` on GitHub), which the
+        // fence refuses on purpose, so work with the resolved long path.
+        let root = plain(root.canonicalize().unwrap());
+        assert!(Confinement(None)
+            .check(r"C:\PROGRA~1\app.exe", false)
+            .unwrap_err()
+            .contains("8.3 short path"));
         let inside = root.join("a.txt");
         fs::write(&inside, "x").unwrap();
         let path = inside.display().to_string();

@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- `craft-biz::confine`: passes clippy 1.101.0 on Linux and macOS (`needless_bool`), and its test runs when TEMP is an 8.3 short path, as on GitHub's Windows runner. The fence is unchanged: short names are still refused.
+
 ## 0.3.13 - 2026-12-31
 
 - craft-biz-ui: `shell::install` no longer sets the saved zoom itself; the first `shell::handle_zoom` after it does. Called before the first frame, it made egui lay that frame out at up to 20000 points (BUG-149). Apps on `Shell` need no change; an app that calls `install` without `handle_zoom` keeps 100%.
