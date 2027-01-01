@@ -45,10 +45,10 @@ impl Confinement {
         for p in paths {
             let text = p.to_string_lossy();
             lexical_safety_check(&text)?;
-            out.push(plain(
-                p.canonicalize()
-                    .map_err(|e| format!("--allow-path {}: {e}", p.display()))?,
-            ));
+            let resolved = p
+                .canonicalize()
+                .map_err(|e| format!("--allow-path {}: {e}", p.display()))?;
+            out.push(usable_root(p, resolved)?);
         }
         Ok(Confinement(Some(out)))
     }
@@ -142,6 +142,15 @@ impl Confinement {
             }
         }
     }
+}
+
+/// A root has to pass the check every file in it goes through. A mapped network drive
+/// resolves to a network path, so nothing in it could be opened.
+fn usable_root(named: &Path, resolved: PathBuf) -> Result<PathBuf, String> {
+    let resolved = plain(resolved);
+    lexical_safety_check(&resolved.to_string_lossy())
+        .map_err(|e| format!("--allow-path {}: {e}", named.display()))?;
+    Ok(resolved)
 }
 
 fn is_symlink_or_reparse(meta: &fs::Metadata) -> bool {
@@ -302,6 +311,12 @@ mod tests {
             .unwrap_err()
             .contains("--allow-path"));
         assert!(Confinement::roots_required(&[]).is_err());
+        // A mapped network drive resolves to a network path, and every file in it is refused.
+        // So is the drive, at the start and not at the first file.
+        let share = PathBuf::from(r"\\?\UNC\server\share");
+        let err = usable_root(Path::new(r"Z:\"), share).unwrap_err();
+        assert!(err.contains("--allow-path Z:"), "{err}");
+        assert_eq!(usable_root(&root, root.clone()).unwrap(), root);
 
         let c = Confinement::roots(std::slice::from_ref(&root)).unwrap();
         assert!(c.check(&path, false).is_ok());
