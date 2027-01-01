@@ -459,6 +459,12 @@ fn inspect_status(kind: ClientKind, path: &Path, entry: &ServerEntry) -> EntrySt
     }
 }
 
+/// For a file that cannot be read as what it should be: without our name in it, there is
+/// nothing of ours to remove, and that is no failure.
+fn nothing_to_remove(raw: &str, entry: &ServerEntry, opts: &SetupOptions) -> bool {
+    opts.remove && !raw.contains(&entry.server_name)
+}
+
 fn apply_json_file(
     kind: ClientKind,
     path: &Path,
@@ -470,6 +476,14 @@ fn apply_json_file(
         let raw = fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?;
         match parse_client_json(kind, &raw) {
             Some(pair) => pair,
+            None if nothing_to_remove(&raw, entry, opts) => {
+                return Ok(SetupOutcome {
+                    client: kind.id(),
+                    config_path: path.to_path_buf(),
+                    action: SetupAction::Unchanged,
+                    detail: "entry not present".into(),
+                });
+            }
             None => {
                 return Ok(SetupOutcome {
                     client: kind.id(),
@@ -594,6 +608,18 @@ fn atomic_write_with_backup(
             path.display()
         ));
     }
+    // A linked file (dotfiles) is changed where it is, the link stays. Its backup goes
+    // there too: the folder of the link may be open to others.
+    let linked = fs::symlink_metadata(path).is_ok_and(|m| m.is_symlink());
+    let target = if linked {
+        plain(
+            path.canonicalize()
+                .map_err(|e| format!("{} is a link: {e}", path.display()))?,
+        )
+    } else {
+        path.to_path_buf()
+    };
+    let path = target.as_path();
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent).map_err(|e| format!("{}: {e}", parent.display()))?;
     }
@@ -614,17 +640,6 @@ fn atomic_write_with_backup(
             .and_then(|old| write_as_private_as(&bak, &old, path))
             .map_err(|e| format!("backup {}: {e}", bak.display()))?;
     }
-    // A linked file (dotfiles) is changed where it is, the link stays.
-    let linked = fs::symlink_metadata(path).is_ok_and(|m| m.is_symlink());
-    let target = if linked {
-        plain(
-            path.canonicalize()
-                .map_err(|e| format!("{} is a link: {e}", path.display()))?,
-        )
-    } else {
-        path.to_path_buf()
-    };
-    let path = target.as_path();
     let tmp = PathBuf::from(format!(
         "{}.tmp-{}-{ts}",
         path.display(),

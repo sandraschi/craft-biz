@@ -34,6 +34,7 @@ Transitive dependencies are not listed here; `Cargo.lock` is the record.
 | `thiserror` | 2.0.21 | MIT OR Apache-2.0 | craft-biz, craft-host |
 | `tokio` | 1.54.1 | MIT | craft-host |
 | `ureq` | 3.5.2 | MIT OR Apache-2.0 | craft-host |
+| `toml_edit` | 0.25.19+spec-1.1.0 | MIT OR Apache-2.0 | craft-biz |
 | `uuid` | 1.29.2 | Apache-2.0 OR MIT | craft-biz |
 | `windows-native-keyring-store` | 1.1.0 | MIT OR Apache-2.0 | craft-host (Windows only) |
 
