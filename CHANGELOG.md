@@ -3,9 +3,9 @@
 ## Unreleased
 
 - `craft-biz::confine`: passes clippy 1.101.0 on Linux and macOS (`needless_bool`), and its test runs when TEMP is an 8.3 short path, as on GitHub's Windows runner. The fence is unchanged: short names are still refused.
-- `craft-biz::mcp_setup`: the Codex `config.toml` is read as TOML (new dependency `toml_edit`), no longer searched as text. A server written as `[mcp_servers."x"]`, in an inline table or in dotted keys was missed and got a second definition, after which Codex refused the whole file. Comments and line ends stay, and a file that is not valid TOML is left alone.
+- `craft-biz::mcp_setup`: the Codex `config.toml` is read as TOML (new dependency `toml_edit`), no longer searched as text. A server written as `[mcp_servers."x"]`, in an inline table or in dotted keys was missed and got a second definition, after which Codex refused the whole file. Line ends stay, and so do comments outside the entry (one directly above an entry written as a key goes with it). A file that is not valid TOML is left alone.
 - `craft-biz::mcp_setup`: on Linux and macOS a changed client file keeps its permissions and owner (a private one became readable by others) and a linked one stays a link; if the linked file cannot be written, setup says so and does not replace the link. Two changes within a second no longer share one backup, which lost the original.
-- `craft-biz::mcp_setup`: a file with comments is skipped only when it would change, so removing an entry that is not there succeeds. New `left_unchanged` gives all crafts the same message, which says what `--force` overwrites.
+- `craft-biz::mcp_setup`: a file with comments is skipped only when it would change, so removing an entry that is not there succeeds, also in a file setup cannot read. New `left_unchanged` gives all crafts the same message, which says what `--force` overwrites.
 - `craft-biz::confine`: `--allow-path` refuses a mapped network drive at once. Before, `mcp setup` registered it, and then every file in it was refused.
 
 ## 0.3.13 - 2026-12-31

@@ -11,8 +11,8 @@ use std::time::SystemTime;
 use toml_edit::{Array, DocumentMut, InlineTable, Item, Key, Table, TableLike, Value};
 
 use super::{
-    atomic_write_with_backup, ClientKind, EntryStatus, ServerEntry, SetupAction, SetupOptions,
-    SetupOutcome,
+    atomic_write_with_backup, nothing_to_remove, ClientKind, EntryStatus, ServerEntry, SetupAction,
+    SetupOptions, SetupOutcome,
 };
 
 const SERVERS: &str = "mcp_servers";
@@ -223,6 +223,9 @@ pub(super) fn apply(
         String::new()
     };
     let Some(doc) = parse(&raw) else {
+        if nothing_to_remove(&raw, entry, opts) {
+            return done(SetupAction::Unchanged, "entry not present".into());
+        }
         return done(
             SetupAction::SkippedUnparseable,
             "existing TOML could not be parsed; left untouched".into(),

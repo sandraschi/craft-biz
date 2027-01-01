@@ -208,11 +208,42 @@ fn codex_file_that_is_not_understood_stays_untouched() {
         "[[mcp_servers]]\nname = \"x\"\n",
     ] {
         let path = p.file("config.toml", raw);
-        for opts in [&ADD, &FORCE, &REMOVE] {
+        for opts in [&ADD, &FORCE] {
             let (action, text) = codex(&path, opts);
             assert_eq!(action, SetupAction::SkippedUnparseable, "{raw}");
             assert_eq!(text, raw);
         }
+    }
+}
+
+#[test]
+fn nothing_to_remove_in_a_file_that_does_not_name_the_server() {
+    let p = Place::new("unread");
+    for (kind, name, ours, other) in [
+        (
+            ClientKind::Codex,
+            "config.toml",
+            "[mcp_servers.devcraft\n",
+            "a = [\n",
+        ),
+        (
+            ClientKind::Cursor,
+            "mcp.json",
+            "{ \"mcpServers\": { \"devcraft\": {} }, // x\n}",
+            "{ // x\n}",
+        ),
+    ] {
+        for (raw, expected) in [
+            (ours, SetupAction::SkippedUnparseable),
+            (other, SetupAction::Unchanged),
+        ] {
+            let path = p.file(name, raw);
+            assert_eq!(run(kind, &path, &REMOVE), expected, "{raw}");
+            assert_eq!(fs::read_to_string(&path).unwrap(), raw);
+        }
+        // Adding needs a file that can be read.
+        let path = p.file(name, other);
+        assert_eq!(run(kind, &path, &ADD), SetupAction::SkippedUnparseable);
     }
 }
 
@@ -310,6 +341,16 @@ fn a_linked_file_stays_a_link() {
     assert!(fs::read_to_string(real.join("mcp.json"))
         .unwrap()
         .contains("devcraft"));
+
+    // The folder of the link may be open to others, the one of the file is not.
+    let backups = |dir: &Path| {
+        fs::read_dir(dir)
+            .unwrap()
+            .flatten()
+            .filter(|e| e.file_name().to_string_lossy().ends_with(".bak"))
+            .count()
+    };
+    assert_eq!((backups(&p.0), backups(&real)), (0, 1));
 
     // A link to nowhere is an error, not a new file in its place.
     fs::remove_file(real.join("mcp.json")).unwrap();
