@@ -8,8 +8,13 @@
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
 use std::fs;
+use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
+
+use crate::confine::plain;
+
+mod codex;
 
 /// Supported MCP client identifiers (`--client <id>`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -188,7 +193,7 @@ pub fn apply_to_file(
 ) -> Result<SetupOutcome, String> {
     let stamp_before = file_stamp(path);
     match kind {
-        ClientKind::Codex => apply_toml_file(path, entry, opts, stamp_before),
+        ClientKind::Codex => codex::apply(path, entry, opts, stamp_before),
         _ => apply_json_file(kind, path, entry, opts, stamp_before),
     }
 }
@@ -204,6 +209,16 @@ pub fn run_setup(
         .filter(|t| filter.is_none_or(|f| f == t.client))
         .map(|t| apply_to_file(t.client, &t.config_path, entry, opts))
         .collect()
+}
+
+/// What to tell the user about the entries setup did not change.
+pub fn left_unchanged(left: &[String]) -> String {
+    format!(
+        "not changed: {} (reasons above). Where --force is offered, it replaces the whole entry, \
+         with its folder lock and your own additions, and can drop the comments in that file; \
+         a backup is kept. Use --client to limit it to one client.",
+        left.join(", ")
+    )
 }
 
 /// Render a copy-paste JSON snippet for manual MCP client setup.
@@ -426,17 +441,7 @@ fn inspect_status(kind: ClientKind, path: &Path, entry: &ServerEntry) -> EntrySt
         return EntryStatus::Unparseable;
     };
     if kind == ClientKind::Codex {
-        let header = format!("[mcp_servers.{}]", entry.server_name);
-        let (_, existing, _) = split_toml_section_tree(&raw, &header, &entry.server_name);
-        let Some(sec) = existing else {
-            return EntryStatus::NotConfigured;
-        };
-        let desired = codex_block(entry);
-        return if sec.trim() == desired.trim() {
-            EntryStatus::Connected
-        } else {
-            EntryStatus::Custom
-        };
+        return codex::status(&raw, entry);
     }
     let Some((val, _had_comments)) = parse_client_json(kind, &raw) else {
         return EntryStatus::Unparseable;
@@ -477,15 +482,6 @@ fn apply_json_file(
     } else {
         (json!({}), false)
     };
-
-    if had_comments && !opts.force {
-        return Ok(SetupOutcome {
-            client: kind.id(),
-            config_path: path.to_path_buf(),
-            action: SetupAction::SkippedCustom,
-            detail: "JSONC comments present; left untouched to avoid stripping comments (pass --force to rewrite)".into(),
-        });
-    }
 
     let rk = root_key(kind);
     let desired = entry_json(kind, entry);
@@ -558,6 +554,16 @@ fn apply_json_file(
         }
     };
 
+    let changes = !matches!(action, SetupAction::Unchanged | SetupAction::SkippedCustom);
+    if had_comments && !opts.force && changes {
+        return Ok(SetupOutcome {
+            client: kind.id(),
+            config_path: path.to_path_buf(),
+            action: SetupAction::SkippedCustom,
+            detail: "JSONC comments present; left untouched to avoid stripping comments (pass --force to rewrite)".into(),
+        });
+    }
+
     if should_write {
         let serialized = serde_json::to_string_pretty(&root).map_err(|e| e.to_string())? + "\n";
         atomic_write_with_backup(path, serialized.as_bytes(), stamp_before)?;
@@ -569,307 +575,6 @@ fn apply_json_file(
         action,
         detail,
     })
-}
-
-fn codex_block(entry: &ServerEntry) -> String {
-    let header = format!("[mcp_servers.{}]", entry.server_name);
-    let args_toml: Vec<String> = entry.args.iter().map(|a| toml_escape(a)).collect();
-    format!(
-        "{header}\ncommand = {}\nargs = [{}]\n",
-        toml_escape(&entry.command),
-        args_toml.join(", ")
-    )
-}
-
-/// True if an extracted Codex TOML section contains ONLY our managed `command` + `args`
-/// keys (no custom `env`, subtables, or modified args).
-fn is_managed_codex_section(sec: &str, entry: &ServerEntry) -> bool {
-    let expected_args = format!(
-        "args = [{}]",
-        entry
-            .args
-            .iter()
-            .map(|a| toml_escape(a))
-            .collect::<Vec<_>>()
-            .join(", ")
-    );
-    let mut saw_header = false;
-    let mut saw_cmd = false;
-    let mut saw_args = false;
-    for raw_line in sec.lines() {
-        let line = raw_line.trim();
-        if line.is_empty() || line.starts_with('#') {
-            continue;
-        }
-        if !saw_header && line == format!("[mcp_servers.{}]", entry.server_name) {
-            saw_header = true;
-            continue;
-        }
-        if line.starts_with("command = ") && !saw_cmd {
-            saw_cmd = true;
-            continue;
-        }
-        if line == expected_args && !saw_args {
-            saw_args = true;
-            continue;
-        }
-        // Any extra key (env, startup_timeout_sec, subtable, different args) -> custom!
-        return false;
-    }
-    saw_header && saw_cmd && saw_args
-}
-
-fn apply_toml_file(
-    path: &Path,
-    entry: &ServerEntry,
-    opts: &SetupOptions,
-    stamp_before: Option<(u64, SystemTime)>,
-) -> Result<SetupOutcome, String> {
-    let raw = if path.exists() {
-        fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?
-    } else {
-        String::new()
-    };
-    let header = format!("[mcp_servers.{}]", entry.server_name);
-    let block = codex_block(entry);
-    let (before, existing, after) = split_toml_section_tree(&raw, &header, &entry.server_name);
-
-    if opts.remove {
-        let Some(cur) = existing else {
-            return Ok(SetupOutcome {
-                client: ClientKind::Codex.id(),
-                config_path: path.to_path_buf(),
-                action: SetupAction::Unchanged,
-                detail: "entry not present".into(),
-            });
-        };
-        if !opts.force && cur.trim() != block.trim() && !is_managed_codex_section(cur, entry) {
-            return Ok(SetupOutcome {
-                client: ClientKind::Codex.id(),
-                config_path: path.to_path_buf(),
-                action: SetupAction::SkippedCustom,
-                detail: "custom Codex TOML section preserved (pass --force to remove)".into(),
-            });
-        }
-        if opts.dry_run {
-            return Ok(SetupOutcome {
-                client: ClientKind::Codex.id(),
-                config_path: path.to_path_buf(),
-                action: SetupAction::DryRunRemove,
-                detail: "would remove TOML section".into(),
-            });
-        }
-        let b = before.trim_end();
-        let a = after.trim_start();
-        let updated = match (b.is_empty(), a.is_empty()) {
-            (true, true) => String::new(),
-            (false, true) => format!("{b}\n"),
-            (true, false) => format!("{a}\n"),
-            (false, false) => format!("{b}\n\n{a}"),
-        };
-        atomic_write_with_backup(path, updated.as_bytes(), stamp_before)?;
-        return Ok(SetupOutcome {
-            client: ClientKind::Codex.id(),
-            config_path: path.to_path_buf(),
-            action: SetupAction::Removed,
-            detail: "removed TOML section".into(),
-        });
-    }
-
-    if let Some(cur) = existing {
-        if cur.trim() == block.trim() {
-            return Ok(SetupOutcome {
-                client: ClientKind::Codex.id(),
-                config_path: path.to_path_buf(),
-                action: SetupAction::Unchanged,
-                detail: "already configured".into(),
-            });
-        }
-        if !opts.force && !is_managed_codex_section(cur, entry) {
-            return Ok(SetupOutcome {
-                client: ClientKind::Codex.id(),
-                config_path: path.to_path_buf(),
-                action: SetupAction::SkippedCustom,
-                detail: "custom Codex TOML section preserved (pass --force to overwrite)".into(),
-            });
-        }
-    }
-    let is_update = existing.is_some();
-    if opts.dry_run {
-        return Ok(SetupOutcome {
-            client: ClientKind::Codex.id(),
-            config_path: path.to_path_buf(),
-            action: if is_update {
-                SetupAction::DryRunUpdate
-            } else {
-                SetupAction::DryRunAdd
-            },
-            detail: format!("would write {header}"),
-        });
-    }
-    let mut next = String::new();
-    if !before.trim().is_empty() {
-        next.push_str(before.trim_end());
-        next.push_str("\n\n");
-    }
-    next.push_str(&block);
-    if !after.trim().is_empty() {
-        next.push('\n');
-        next.push_str(after.trim_start());
-    }
-    atomic_write_with_backup(path, next.as_bytes(), stamp_before)?;
-    Ok(SetupOutcome {
-        client: ClientKind::Codex.id(),
-        config_path: path.to_path_buf(),
-        action: if is_update {
-            SetupAction::UpdatedPath
-        } else {
-            SetupAction::Added
-        },
-        detail: format!("wrote {header}"),
-    })
-}
-
-/// Extract `[mcp_servers.<name>]` plus any immediately following child subtables
-/// `[mcp_servers.<name>.*]`, tracking multiline string / bracket state so lines
-fn strip_toml_line_comment(line: &str) -> &str {
-    let bytes = line.as_bytes();
-    let mut i = 0;
-    let mut in_double = false;
-    let mut in_single = false;
-    let mut escaped = false;
-    while i < bytes.len() {
-        let b = bytes[i];
-        if in_double {
-            if escaped {
-                escaped = false;
-            } else if b == b'\\' {
-                escaped = true;
-            } else if b == b'"' {
-                in_double = false;
-            }
-        } else if in_single {
-            if b == b'\'' {
-                in_single = false;
-            }
-        } else {
-            match b {
-                b'"' => in_double = true,
-                b'\'' => in_single = true,
-                b'#' => return line[..i].trim(),
-                _ => {}
-            }
-        }
-        i += 1;
-    }
-    line.trim()
-}
-
-/// inside arrays or triple-quoted strings are never mistaken for table headers.
-fn split_toml_section_tree<'a>(
-    raw: &'a str,
-    header: &str,
-    server_name: &str,
-) -> (&'a str, Option<&'a str>, &'a str) {
-    let sub_prefix = format!("[mcp_servers.{server_name}.");
-    let mut start = None;
-    let mut offset = 0usize;
-    let mut in_triple = false;
-    let mut bracket_depth: i32 = 0;
-
-    for line in raw.split_inclusive('\n') {
-        let trimmed = line.trim();
-        let code = strip_toml_line_comment(trimmed);
-        if !in_triple && bracket_depth == 0 && code == header {
-            start = Some(offset);
-            break;
-        }
-        update_toml_scan_state(trimmed, &mut in_triple, &mut bracket_depth);
-        offset += line.len();
-    }
-    let Some(sec_start) = start else {
-        return (raw, None, "");
-    };
-
-    let tail = raw.get(sec_start..).unwrap_or("");
-    let mut sec_len = 0usize;
-    in_triple = false;
-    bracket_depth = 0;
-    for (idx, line) in tail.split_inclusive('\n').enumerate() {
-        let trimmed = line.trim();
-        let code = strip_toml_line_comment(trimmed);
-        if idx > 0
-            && !in_triple
-            && bracket_depth == 0
-            && code.starts_with('[')
-            && code.ends_with(']')
-            && !code.starts_with(&sub_prefix)
-        {
-            break;
-        }
-        update_toml_scan_state(trimmed, &mut in_triple, &mut bracket_depth);
-        sec_len += line.len();
-    }
-    let before = raw.get(..sec_start).unwrap_or("");
-    let existing = raw.get(sec_start..sec_start + sec_len);
-    let after = raw.get(sec_start + sec_len..).unwrap_or("");
-    (before, existing, after)
-}
-
-fn update_toml_scan_state(trimmed: &str, in_triple: &mut bool, bracket_depth: &mut i32) {
-    if trimmed.contains("\"\"\"") || trimmed.contains("'''") {
-        let count = trimmed.matches("\"\"\"").count() + trimmed.matches("'''").count();
-        if count % 2 == 1 {
-            *in_triple = !*in_triple;
-        }
-        return;
-    }
-    if *in_triple || trimmed.starts_with('#') {
-        return;
-    }
-    let code = strip_toml_line_comment(trimmed);
-    if code.starts_with('[') && code.ends_with(']') {
-        return;
-    }
-    let mut in_str = false;
-    let mut esc = false;
-    for ch in trimmed.chars() {
-        if in_str {
-            if esc {
-                esc = false;
-            } else if ch == '\\' {
-                esc = true;
-            } else if ch == '"' {
-                in_str = false;
-            }
-            continue;
-        }
-        match ch {
-            '"' => in_str = true,
-            '#' => break,
-            '[' => *bracket_depth += 1,
-            ']' => *bracket_depth = (*bracket_depth - 1).max(0),
-            _ => {}
-        }
-    }
-}
-
-fn toml_escape(s: &str) -> String {
-    let mut out = String::with_capacity(s.len() + 2);
-    out.push('"');
-    for ch in s.chars() {
-        match ch {
-            '\\' => out.push_str("\\\\"),
-            '"' => out.push_str("\\\""),
-            '\n' => out.push_str("\\n"),
-            '\r' => out.push_str("\\r"),
-            '\t' => out.push_str("\\t"),
-            c if c.is_control() => out.push_str(&format!("\\u{:04x}", c as u32)),
-            c => out.push(c),
-        }
-    }
-    out.push('"');
-    out
 }
 
 fn file_stamp(path: &Path) -> Option<(u64, SystemTime)> {
@@ -897,15 +602,38 @@ fn atomic_write_with_backup(
         .map(|d| d.as_secs())
         .unwrap_or(0);
     if path.exists() {
-        let bak = PathBuf::from(format!("{}.{ts}.bak", path.display()));
-        fs::copy(path, &bak).map_err(|e| format!("backup {}: {e}", bak.display()))?;
+        // Two changes within a second must not share a backup: the original would be lost.
+        let bak = (0..)
+            .map(|n| match n {
+                0 => PathBuf::from(format!("{}.{ts}.bak", path.display())),
+                n => PathBuf::from(format!("{}.{ts}-{n}.bak", path.display())),
+            })
+            .find(|bak| !bak.exists())
+            .ok_or("no free backup name")?;
+        fs::read(path)
+            .and_then(|old| write_as_private_as(&bak, &old, path))
+            .map_err(|e| format!("backup {}: {e}", bak.display()))?;
     }
+    // A linked file (dotfiles) is changed where it is, the link stays.
+    let linked = fs::symlink_metadata(path).is_ok_and(|m| m.is_symlink());
+    let target = if linked {
+        plain(
+            path.canonicalize()
+                .map_err(|e| format!("{} is a link: {e}", path.display()))?,
+        )
+    } else {
+        path.to_path_buf()
+    };
+    let path = target.as_path();
     let tmp = PathBuf::from(format!(
         "{}.tmp-{}-{ts}",
         path.display(),
         std::process::id()
     ));
-    fs::write(&tmp, bytes).map_err(|e| format!("write {}: {e}", tmp.display()))?;
+    if let Err(e) = write_as_private_as(&tmp, bytes, path) {
+        let _ = fs::remove_file(&tmp);
+        return Err(format!("write {}: {e}", tmp.display()));
+    }
     if let Err(e) = fs::rename(&tmp, path) {
         // On Windows, `rename` fails if destination exists; remove destination only after
         // backup succeeded, then rename the staged temp file cleanly.
@@ -927,6 +655,35 @@ fn atomic_write_with_backup(
         return Err(format!("replace {}: {e}", path.display()));
     }
     Ok(())
+}
+
+/// Write a new file that no one can read who cannot read `model`. Client files hold keys.
+fn write_as_private_as(new: &Path, bytes: &[u8], model: &Path) -> std::io::Result<()> {
+    let mut options = fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::{fchown, MetadataExt, OpenOptionsExt, PermissionsExt};
+        if let Ok(like) = fs::metadata(model) {
+            let mut file = options.mode(0o600).open(new)?;
+            file.write_all(bytes)?;
+            let made = file.metadata()?;
+            let mut mode = like.mode() & 0o7777;
+            // Run with sudo, the file must stay its owner's.
+            if (made.uid(), made.gid()) != (like.uid(), like.gid())
+                && fchown(&file, Some(like.uid()), Some(like.gid())).is_err()
+                && made.gid() != like.gid()
+                && fchown(&file, None, Some(like.gid())).is_err()
+            {
+                // Another group must not get the rights of the old one.
+                mode &= !0o070;
+            }
+            return file.set_permissions(fs::Permissions::from_mode(mode));
+        }
+    }
+    #[cfg(not(unix))]
+    let _ = model;
+    options.open(new)?.write_all(bytes)
 }
 
 fn home_dir() -> Option<PathBuf> {
@@ -1164,3 +921,6 @@ mod tests {
         let _ = fs::remove_dir_all(&dir);
     }
 }
+
+#[cfg(test)]
+mod safety_tests;
